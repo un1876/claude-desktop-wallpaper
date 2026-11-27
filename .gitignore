@@ -1,0 +1,4 @@
+# Written by Claude Code on each machine when the plugin loads
+.claude-plugin/types/
+tsconfig.json
+.DS_Store

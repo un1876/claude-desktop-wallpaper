@@ -1,0 +1,6 @@
+{
+  "name": "claude-desktop-wallpaper",
+  "owner": { "name": "un1876" },
+  "description": "Set your own photo as the wallpaper of the Claude desktop app",
+  "plugins": [{ "name": "desktop-wallpaper", "source": "./" }]
+}

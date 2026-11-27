@@ -1,0 +1,8 @@
+{
+  "name": "desktop-wallpaper",
+  "version": "0.1.0",
+  "description": "Set your own photo as the wallpaper of the Claude desktop app: edit it in your browser, and it is applied automatically",
+  "author": { "name": "un1876" },
+  "license": "MIT",
+  "repository": "https://github.com/un1876/claude-desktop-wallpaper"
+}

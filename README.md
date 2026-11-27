@@ -5,14 +5,45 @@ Frame it in a small editor that runs in your browser, press **Save background**,
 
 > Unofficial fan project. Not made or endorsed by Anthropic.
 
+![The Claude desktop app with a landscape wallpaper behind the conversation](docs/app-result.png)
+
+The app keeps a frosted-glass panel behind the chat so text stays readable over the picture.
+
+![The editor: open, upload a photo, frame it, save](docs/demo.gif)
+
 ## How it works
 
-1. `/wallpaper-edit` opens the editor in your browser.
-2. On the left, upload a photo and frame it (drag to move, zoom, darken, aspect ratio).
-   On the right, you see exactly how the background will look in the app.
-3. **Save background** downloads `claude-wallpaper.svg` and closes the tab.
-   The plugin notices the new file in your Downloads folder, applies it within a few seconds,
-   keeps the picture inside the plugin and deletes the downloaded file, so saves don't pile up.
+### 1. Open the editor
+
+Type `/wallpaper-edit` in the Code tab.
+
+![Running /wallpaper-edit in the Claude desktop app](docs/app-command.png)
+
+The editor opens in your browser.
+
+![The editor, empty](docs/step1-open.png)
+
+### 2. Upload a photo
+
+Press **Choose photo**, or drop a photo on the left. The right side shows exactly how the background will look in the app,
+and below it the size and number of colors it came out at.
+
+![A photo uploaded; the result on the right](docs/step2-upload.png)
+
+### 3. Frame it
+
+Drag the photo, or the box on the small map of the whole photo, to choose the part you want. Use **Zoom** to make the box smaller,
+**Darken** so text stays readable, and **Aspect ratio** to match your screen. **Center** puts the box back in the middle.
+
+![Zoomed in; the map shows which part of the photo is used](docs/step3-frame.png)
+
+### 4. Save
+
+Press **Save background**. It downloads `claude-wallpaper.svg` and the tab closes by itself.
+The plugin notices the new file in your Downloads folder, applies it within a few seconds,
+keeps the picture inside the plugin and deletes the downloaded file, so saves don't pile up.
+
+![Saved; the app picks it up from Downloads](docs/step4-save.png)
 
 Everything runs on your computer. The editor is a single local HTML file; your photo is never uploaded anywhere.
 
@@ -60,6 +91,8 @@ If the background doesn't change after saving, type `/wallpaper`. If the app say
 
 ## Editor options
 
+![The editor with a photo framed: the map of the whole photo, the options, and the size it came out at](docs/editor-options.png)
+
 | Option | Effect |
 | --- | --- |
 | Aspect ratio | 16:10, 16:9, 3:2 or 21:9. The app fills the window and may crop the edges a little. |
@@ -76,6 +109,7 @@ The editor picks the largest size that fits, preferring more resolution over mor
 | `editor/index.html` | The editor: upload, frame, convert to SVG, preview, save |
 | `hooks/register.tsx` | The plugin: commands, watching Downloads, drawing the background |
 | `.claude-plugin/plugin.json` | Plugin manifest |
+| `docs/` | Screenshots for this README (the sample landscape was drawn for it) |
 
 ## License
 

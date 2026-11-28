@@ -1,5 +1,7 @@
 # Claude Desktop Wallpaper
 
+**English** | [한국어](README.ko.md)
+
 Set your own photo as the wallpaper (background) behind the conversation in the **Claude desktop app** (Code tab).
 Frame it in a small editor that runs in your browser, press **Save background**, and the app switches to it a few seconds later.
 
@@ -110,6 +112,7 @@ The editor picks the largest size that fits, preferring more resolution over mor
 | `hooks/register.tsx` | The plugin: commands, watching Downloads, drawing the background |
 | `.claude-plugin/plugin.json` | Plugin manifest |
 | `docs/` | Screenshots for this README (the sample landscape was drawn for it) |
+| `README.ko.md` | This README in Korean |
 
 ## License
 

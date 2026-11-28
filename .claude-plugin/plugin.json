@@ -1,8 +1,10 @@
 {
   "name": "desktop-wallpaper",
-  "version": "0.1.0",
-  "description": "Set your own photo as the wallpaper of the Claude desktop app: edit it in your browser, and it is applied automatically",
-  "author": { "name": "un1876" },
+  "version": "0.2.0",
+  "description": "Your own photo as the Claude desktop app background, still or moving: a wallpaper library and editor in an app panel (macOS), Claude-guided motion, and a browser editor for any system.",
+  "author": {
+    "name": "un1876"
+  },
   "license": "MIT",
   "repository": "https://github.com/un1876/claude-desktop-wallpaper"
 }

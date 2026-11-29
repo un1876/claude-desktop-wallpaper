@@ -2,52 +2,60 @@
 
 **English** | [한국어](README.ko.md)
 
-Set your own photo as the wallpaper (background) behind the conversation in the **Claude desktop app** (Code tab).
-Frame it in a small editor that runs in your browser, press **Save background**, and the app switches to it a few seconds later.
+Put your own photo behind the conversation in the **Claude desktop app** (Code tab), still or moving.
+Make and keep several wallpapers in a panel inside the app, switch between them with one click, and let Claude help you choose how a picture should move.
 
 > Unofficial fan project. Not made or endorsed by Anthropic.
 
-![The Claude desktop app with a landscape wallpaper behind the conversation](docs/app-result.png)
+![The Claude desktop app with a wallpaper behind the conversation, seen through the frosted glass of the chat](docs/v2-app.png)
 
-The app keeps a frosted-glass panel behind the chat so text stays readable over the picture.
+## What's new in 0.2
 
-![The editor: open, upload a photo, frame it, save](docs/demo.gif)
+- **A Wallpapers panel inside the app.** Your saved wallpapers are its home screen: pick one to use it, **Edit** it, or delete it with **🗑**.
+- **Make wallpapers in the panel** (macOS): choose a photo, drag the frame on a map of the whole photo, set zoom, darkening and the glass behind the chat with sliders, and see exactly how it will look.
+- **Moving wallpapers.** Claude looks at your photo once and describes it; you correct that description if needed, talk with a small assistant in the panel about how it should move, and try the result on your background before saving.
+- **Easier on your computer.** Motion comes in short gusts with pauses in between instead of moving all the time.
 
-## How it works
+The browser editor from 0.1 is still there for Windows and Linux (`/wallpaper-edit`).
 
-### 1. Open the editor
+## How it works (macOS)
 
-Type `/wallpaper-edit` in the Code tab.
+### 1. Open your wallpapers
 
-![Running /wallpaper-edit in the Claude desktop app](docs/app-command.png)
+Type `/wallpaper` in the Code tab. The panel opens with your saved wallpapers. Press a wallpaper's name to use it.
 
-The editor opens in your browser.
+![The Wallpapers panel: saved wallpapers with Edit and delete](docs/v2-home.png)
 
-![The editor, empty](docs/step1-open.png)
+### 2. Make a new one
 
-### 2. Upload a photo
+Press **+ New wallpaper** and choose a photo in the file dialog. The editor opens in the panel:
 
-Press **Choose photo**, or drop a photo on the left. The right side shows exactly how the background will look in the app,
-and below it the size and number of colors it came out at.
+- **Whole photo:** drag the bright box to choose the part you want, or click somewhere to move it there.
+- **How it will look:** exactly what the app will draw, with the glass behind the chat and sample lines of text.
+- **Sliders:** Zoom, Darken (so text stays readable), Blur behind the chat, Shade behind the chat.
+- **Name**, **Aspect ratio** and **Center**.
 
-![A photo uploaded; the result on the right](docs/step2-upload.png)
+![The editor: whole-photo map, preview with the chat glass, sliders](docs/v2-editor.png)
 
-### 3. Frame it
+### 3. Add motion (optional)
 
-Drag the photo, or the box on the small map of the whole photo, to choose the part you want. Use **Zoom** to make the box smaller,
-**Darken** so text stays readable, and **Aspect ratio** to match your screen. **Center** puts the box back in the middle.
+Turn **Motion** on and press **Analyze the photo**. Claude looks at the part you framed and writes what is in it, one line per part ("Her hair tips fall to the right of her face."). Fix anything it got wrong or add what it missed, then press **Update**.
 
-![Zoomed in; the map shows which part of the photo is used](docs/step3-frame.png)
+A suggested request is filled in from that description. Send it as it is or change it. The assistant answers with a plan; press **Try it on the background** to see it behind your conversation before anything is saved, and tell it what to change until you like it.
+
+![Motion: Claude's reading of the photo, the chat, Try it on the background](docs/v2-motion.png)
 
 ### 4. Save
 
-Press **Save background**. It downloads `claude-wallpaper.svg` and the tab closes by itself.
-The plugin notices the new file in your Downloads folder, applies it within a few seconds,
-keeps the picture inside the plugin and deletes the downloaded file, so saves don't pile up.
+Press **Save and use** (or, when editing, **Save changes and use** or **Save as a new wallpaper**). **← Back** or **Cancel** leaves without saving and puts your background back as it was.
 
-![Saved; the app picks it up from Downloads](docs/step4-save.png)
+Every wallpaper keeps its photo and settings, so **Edit** opens it again exactly as you left it.
 
-Everything runs on your computer. The editor is a single local HTML file; your photo is never uploaded anywhere.
+## Browser editor (any system)
+
+`/wallpaper-edit` opens the editor from 0.1 in your browser. Upload a photo, frame it and press **Save background**; the plugin picks the file up from your Downloads folder within a few seconds, adds it to your wallpapers and puts it on the background, then deletes the download.
+
+![The browser editor](docs/step2-upload.png)
 
 ## Install
 
@@ -65,51 +73,64 @@ claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wall
 
 In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `un1876/claude-desktop-wallpaper`, then **Add plugin**.
 
-Open a new session in the desktop app's Code tab afterwards.
+Open a new session in the desktop app's Code tab afterwards. If a command isn't found in a session that was already open, type `/reload-plugins`.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/wallpaper-edit` | Opens the editor in your browser |
-| `/wallpaper` | Applies the newest `claude-wallpaper*.svg` from your Downloads folder by hand |
-| `/wallpaper <path>` | Applies a specific SVG file |
-| `/wallpaper-off` | Turns the background off |
+| `/wallpaper` | Opens the Wallpapers panel: pick, make, edit or delete wallpapers |
+| `/wallpaper-edit` | Opens the browser editor (any system) |
+| `/wallpaper-off` | Takes the wallpaper off (your saved wallpapers are kept) |
 
-The background you applied is kept, so it comes back in new sessions until you run `/wallpaper-off`.
+The wallpaper you chose comes back in new sessions until you take it off.
 
-If the background doesn't change after saving, type `/wallpaper`. If the app says that command doesn't exist (this can happen when the plugin was added during a session), type `/reload-plugins` first.
+## How motion works
+
+The app draws a background from SVG alone and animates it only when it is a single picture, so a moving wallpaper is one layer of at most 131,072 characters (a still one may use two layers). Motion is drawn over your picture:
+
+| Kind | What it does | Good for |
+| --- | --- | --- |
+| `sway` | Moves real parts of the picture in the wind (light or dark colours in an area, held at the top or bottom) | flowers, grass, hair, a hem |
+| `petals` | Petals or leaves blown across, right to left | blossoms, autumn leaves |
+| `shimmer` | Light glinting on the bright parts of water | lakes, the sea, pools |
+| `twinkle` | The small bright spots already in the picture pulse | stars, city lights, sparkles |
+| `drift` | Soft patches of mist slide slowly | fog, clouds |
+| `flicker` | A glow that wavers | lamps, fire, sunsets |
+| `gust` | A soft band of light sweeps over an area | fields |
+
+The app redraws the whole picture whenever anything in it changes, so the cost follows how often something changes, not how big it is. In our measurements (Chrome at retina size), a still picture used 2% CPU, the same picture moving all the time 43%, and moving in gusts (3.6 seconds every 12, eight steps a second) 15%; glinting water and stars alone 6%.
+
+Claude's analysis is one request in your conversation. The chat in the panel runs on a small, fast model (Claude Haiku) that works from that analysis (it cannot see the picture itself). Both count toward your session's usage.
 
 ## Limits — please read
 
-- **Lower resolution than your photo.** The Claude app can only draw a background as SVG (vector shapes); it won't draw an embedded picture.
-  The editor redraws your photo as runs of colored pixels. One SVG may hold at most 131,072 characters, so the editor splits the picture into up to two layers (250,000 characters in all).
-  Simple photos come out up to about 1920 px wide; busy, detailed photos come out smaller (a detailed 2752 × 1536 illustration came out at 808 × 505 with 40 colors) and look softer or blocky.
-  The preview on the right side of the editor is exactly what you will get.
-- **Still pictures only.** Animated backgrounds are not supported. (In our tests, redrawing the background on a timer made it flash each time.)
+- **Lower resolution than your photo.** The editor redraws your photo as runs of coloured pixels. A still wallpaper may be two layers (250,000 characters) and comes out up to about 1920 px wide; a moving one is one layer and comes out smaller, more so for busy, detailed photos. The preview in the editor is exactly what you will get.
+- **The panel editor needs macOS.** It uses the Mac's file dialog, `sips` and JavaScriptCore (`jsc`). On Windows and Linux, use `/wallpaper-edit`.
 - **Desktop app only.** The terminal and editors don't draw backgrounds.
-- **Downloads folder.** Auto-apply looks for files named `claude-wallpaper*.svg` in `~/Downloads`, and after applying one it deletes every file by that name there. If your browser saves elsewhere, use `/wallpaper <path>`; a file given by path is never deleted.
-- **Tested on** macOS, Claude desktop app 5.11492.5, Claude Code 2.1.330. Windows and Linux paths are handled but untested. Theme support in the app is new and may change between versions.
+- **Big changes are not possible.** Motion moves small things (hair tips, a hem, flowers, light); a person can't turn their head or walk.
+- **Tested on** macOS with Claude Code 2.1.331. Theme support in the app is new and may change between versions.
 
-## Editor options
+## Where things are kept
 
-![The editor with a photo framed: the map of the whole photo, the options, and the size it came out at](docs/editor-options.png)
-
-| Option | Effect |
+| Path | What |
 | --- | --- |
-| Aspect ratio | 16:10, 16:9, 3:2 or 21:9. The app fills the window and may crop the edges a little. |
-| Zoom | 100–400% |
-| Darken | 0–70% black over the photo so text stays readable (25% by default) |
-| Style | **Pixel** keeps hard edges; **Soft** blurs them slightly (experimental) |
+| `~/.claude/wallpapers/<id>.svg` | The picture (with its glass setting) |
+| `~/.claude/wallpapers/<id>.json` | Its name, motion, frame settings and Claude's analysis |
+| `~/.claude/wallpapers/<id>.photo.jpg` | The photo it was made from (for Edit) |
+| `~/.claude/wallpapers/.work/` | Working files while you edit |
 
-The editor picks the largest size that fits, preferring more resolution over more colors (40 → 32 → 24 → 16 colors). Runs of pixels are written with short relative coordinates, and the picture is split into up to two layers, which the plugin stacks.
+Deleting a wallpaper moves its files to the Trash, so a slip can be undone from the Finder. Everything stays on your computer; your photo is only sent to Claude when you press **Analyze the photo**.
 
 ## Files
 
 | Path | What it is |
 | --- | --- |
-| `editor/index.html` | The editor: upload, frame, convert to SVG, preview, save |
-| `hooks/register.tsx` | The plugin: commands, watching Downloads, drawing the background |
+| `hooks/register.tsx` | The plugin: commands, the Wallpapers panel, the library, motion, Downloads watching |
+| `hooks/convert.ts` | Redraws a photo as runs of colour (the same steps as the browser editor) |
+| `hooks/slider.ts`, `hooks/drag.ts` | The panel's sliders and the whole-photo map |
+| `bin/convert-runner.js` | Runs the conversion in JavaScriptCore; built from `tools/convert-runner.ts` with `deno bundle` |
+| `editor/index.html` | The browser editor |
 | `.claude-plugin/plugin.json` | Plugin manifest |
 | `docs/` | Screenshots for this README (the sample landscape was drawn for it) |
 | `README.ko.md` | This README in Korean |

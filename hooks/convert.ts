@@ -1,7 +1,6 @@
-// The editor's conversion, for the in-app editor: a decoded photo, framed,
-// darkened and redrawn as runs of colour in up to two SVG layers. The same
-// steps as editor/index.html, with the canvas work (decode, crop, scale) done
-// here by hand, since the plugin's runtime has no canvas.
+// The editor's conversion: a decoded photo, framed, darkened and redrawn as
+// runs of colour in up to two SVG layers, with the canvas work (decode, crop,
+// scale) done by hand, since neither the plugin nor jsc has a canvas.
 
 export type Pixels = { width: number; height: number; rgba: Uint8Array }
 export type Frame = { aspect: number; zoom: number; panX: number; panY: number; dim: number }

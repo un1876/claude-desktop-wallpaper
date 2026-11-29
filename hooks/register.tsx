@@ -1,4 +1,4 @@
-import type { Register, ThemeSetArgs, Timer } from 'claude-code'
+import type { Register, ThemeSetArgs } from 'claude-code'
 import { cropOf, type Converted, type Frame } from './convert'
 
 // Your own picture behind the conversation in the Claude desktop app, still or
@@ -10,8 +10,7 @@ import { cropOf, type Converted, type Frame } from './convert'
 // runs of colour in macOS's own JavaScript engine). With Motion on, Claude
 // reads the photo once (the wallpaper_analysis tool) and a small chat in the
 // panel turns that reading into motion, tried on the background before it is
-// saved. /wallpaper-edit opens the browser editor instead (any system): its
-// saved claude-wallpaper.svg is picked up from Downloads.
+// saved.
 //
 // The desktop app draws a backdrop from SVG alone, animates it only as one
 // bare Svg (so a moving wallpaper is one layer of at most 131,072 characters),
@@ -20,9 +19,6 @@ import { cropOf, type Converted, type Frame } from './convert'
 
 const SCENE = 'wallpaper'
 const MAX_TOTAL = 262144 // a whole backdrop, all layers
-const FILE_PATTERN = /^claude-wallpaper.*\.svg$/
-const WATCH_MS = 1500
-const FRESH_MS = 10 * 60 * 1000
 const MAX_CHARS = 131072
 const TOOL = 'wallpaper_motion'
 
@@ -30,8 +26,6 @@ type Region = { x: number; y: number; w: number; h: number }
 type Effect = { kind: string; region: Region; strength?: string; color?: string; tone?: string; pivot?: string }
 
 let picture: string | undefined
-let watcher: Timer | undefined
-let busy = false
 
 const ASK = (frame: string): string =>
   `[desktop-wallpaper] A wallpaper in the Wallpapers panel has motion on. Look at the picture ${frame} (the framed wallpaper) and call the wallpaper_analysis tool ` +
@@ -389,8 +383,7 @@ function withMotion(base: string, effects: readonly Effect[]): string {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Api = Parameters<Parameters<Register>[0]>[0] extends never ? never : any
 
-// ---- Pictures saved from the browser editor (/wallpaper-edit) ----------------------
-type FileEntry = { name: string; kind: string; mtimeMs: number }
+// ---- What the app can draw ------------------------------------------------------------
 
 // The layers to draw: a layered file wraps its layers as <svg data-layer="N">
 // children; a plain SVG is one layer.
@@ -408,38 +401,6 @@ function problemWith(svg: string): string | undefined {
   if (svg.length > MAX_TOTAL) return `The picture is too large (${svg.length.toLocaleString('en-US')} characters; the limit is ${MAX_TOTAL.toLocaleString('en-US')}).`
   if (layersOf(svg).some(l => l.length > MAX_CHARS)) return 'One layer of the picture is over 131,072 characters.'
   return undefined
-}
-
-// One look at Downloads: a claude-wallpaper*.svg saved since the last one goes
-// into the library and on the background, and the downloads are removed.
-async function checkDownloads($: Api, home: string): Promise<void> {
-  if (busy) return
-  busy = true
-  try {
-    const dir = `${home}/Downloads`
-    let files: FileEntry[]
-    try {
-      files = ((await $.fs.list(dir)) as FileEntry[]).filter(f => f.kind === 'file' && FILE_PATTERN.test(f.name)).sort((a, b) => b.mtimeMs - a.mtimeMs)
-    } catch {
-      return
-    }
-    const found = files[0]
-    if (!found) return
-    const last = await $.store.get('appliedMtime')
-    const isNew = typeof last === 'number' ? found.mtimeMs > last : Date.now() - found.mtimeMs < FRESH_MS
-    if (!isNew) return
-    await $.store.set('appliedMtime', found.mtimeMs)
-    const svg = (await $.fs.read(`${dir}/${found.name}`)).trim()
-    if (!problemWith(svg)) {
-      const count = (await listEntries($, home)).length
-      const entry: Entry = { id: String(Date.now()), name: `Wallpaper ${count + 1}`, effects: [] }
-      await saveEntry($, home, entry, svg)
-      await useEntry($, home, entry.id)
-    }
-    for (const f of files) await $.process.run(['rm', '-f', `${dir}/${f.name}`])
-  } finally {
-    busy = false
-  }
 }
 
 // Files the mod writes while it runs (the current picture, the framed photo,
@@ -519,7 +480,7 @@ async function loadPhoto($: Api, path: string, base: Partial<Edit> = {}): Promis
 
 async function choosePhoto($: Api, given?: string): Promise<string> {
   // The in-app editor uses the Mac's own file dialog, sips and JavaScriptCore.
-  if (!/^\/Users\//.test($.plugin.root)) return 'The in-app editor needs macOS. Use /wallpaper-edit to make a wallpaper in your browser.'
+  if (!/^\/Users\//.test($.plugin.root)) return 'Making wallpapers needs macOS (the Mac\'s file dialog, sips and JavaScriptCore).'
   step('choose start')
   const pick = given ? { exitCode: 0, stdout: given, stderr: '' } : await $.process.run(['osascript', '-e', 'POSIX path of (choose file of type {"public.image"} with prompt "Choose a photo for the background")'], { timeoutMs: 600000 })
   const path = pick.stdout.trim()
@@ -1131,7 +1092,6 @@ export const register: Register = on => {
       isDeferred: false,
     })
     await $.command.register({ name: 'wallpaper', description: 'Open your wallpapers: pick one, make a new one, edit or delete' })
-    await $.command.register({ name: 'wallpaper-edit', description: 'Make a wallpaper in the browser editor (any system)' })
     await $.command.register({ name: 'wallpaper-off', description: 'Take the wallpaper off' })
     await $.process.run(['mkdir', '-p', workDir($.plugin.root)])
     const stored = await $.store.get('svg')
@@ -1141,10 +1101,6 @@ export const register: Register = on => {
       await $.theme.set(lookOf(picture))
       $.ui.invalidate('ui.render')
     }
-    // Watch Downloads for pictures saved from the browser editor.
-    const home = /^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/.exec($.plugin.root)?.[1]
-    watcher?.cancel()
-    watcher = home ? $.clock.every(WATCH_MS, () => void checkDownloads($, home)) : undefined
     return next(e)
   })
 
@@ -1221,19 +1177,6 @@ export const register: Register = on => {
       const { Text } = $.ui.resolve(e)
       return <Text>{`The panel failed: ${err instanceof Error ? err.message : String(err)}`}</Text>
     }
-  })
-
-  on('command.run', { command: 'wallpaper-edit' }, async $ => {
-    const editor = `${$.plugin.root}/editor/index.html`
-    const windows = /^[A-Za-z]:\\/.test($.plugin.root)
-    const argv = windows ? ['cmd', '/c', 'start', '""', editor] : /^\/Users\//.test($.plugin.root) ? ['open', editor] : ['xdg-open', editor]
-    try {
-      const { exitCode } = await $.process.run(argv)
-      if (exitCode === 0) return { text: 'Opened the editor in your browser. Frame your photo and press "Save background"; it joins your wallpapers and goes on the background within a few seconds.' }
-    } catch {
-      // fall through to the path
-    }
-    return { text: `Couldn't open the editor. Open this file in your browser: ${editor}` }
   })
 
   on('command.run', { command: 'wallpaper-off' }, async $ => {

@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://un1876.github.io/claude-desktop-wallpaper/sitemap.xml

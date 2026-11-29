@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Desktop Wallpaper: your own photo behind the Claude desktop app (unofficial)</title>
+<meta name="description" content="Claude desktop wallpaper plugin: put your own photo, still or moving, behind the conversation in the Claude desktop app. Free and open source, for macOS and Windows. Unofficial fan project.">
+<meta name="keywords" content="Claude wallpaper, Claude desktop wallpaper, Claude background, Claude Code wallpaper, Claude desktop app theme, animated wallpaper, Claude Code plugin">
+<link rel="canonical" href="https://un1876.github.io/claude-desktop-wallpaper/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Claude Desktop Wallpaper (unofficial)">
+<meta property="og:description" content="Your own photo, still or moving, behind the conversation in the Claude desktop app. macOS and Windows.">
+<meta property="og:url" content="https://un1876.github.io/claude-desktop-wallpaper/">
+<meta property="og:image" content="https://un1876.github.io/claude-desktop-wallpaper/v2-app.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Claude Desktop Wallpaper (unofficial)">
+<meta name="twitter:description" content="Your own photo, still or moving, behind the conversation in the Claude desktop app.">
+<meta name="twitter:image" content="https://un1876.github.io/claude-desktop-wallpaper/v2-app.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Claude Desktop Wallpaper",
+  "alternateName": ["Claude wallpaper", "desktop-wallpaper plugin"],
+  "description": "An unofficial plugin that puts your own photo, still or moving, behind the conversation in the Claude desktop app.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "macOS, Windows",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://un1876.github.io/claude-desktop-wallpaper/",
+  "codeRepository": "https://github.com/un1876/claude-desktop-wallpaper",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<style>
+:root {
+  --bg: #f6f4ef; --surface: #ffffff; --text: #1f1d1a; --muted: #5c5750; --line: #e3ded4;
+  --accent: #3d6fa8; --on-accent: #ffffff; --code-bg: #efece5; --note-bg: #fbf3e4; --note-line: #e6cf9f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171b; --surface: #1d2026; --text: #ebe8e2; --muted: #a7a29a; --line: #2e323a;
+    --accent: #8db6e6; --on-accent: #10151c; --code-bg: #262a31; --note-bg: #2a2519; --note-line: #5a4a26;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171b; --surface: #1d2026; --text: #ebe8e2; --muted: #a7a29a; --line: #2e323a;
+  --accent: #8db6e6; --on-accent: #10151c; --code-bg: #262a31; --note-bg: #2a2519; --note-line: #5a4a26;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+}
+a { color: var(--accent); }
+.wrap { max-width: 880px; margin: 0 auto; padding: 0 16px; }
+header { padding: 56px 0 24px; }
+.tag { display: inline-block; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+h1 { font-size: clamp(32px, 6vw, 48px); line-height: 1.1; margin: 16px 0 12px; letter-spacing: -0.02em; }
+.lead { font-size: 19px; color: var(--muted); margin: 0 0 24px; max-width: 640px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.btn { display: inline-block; padding: 10px 18px; border-radius: 10px; text-decoration: none; font-weight: 600; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+figure { margin: 28px 0; }
+figure img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+h2 { font-size: 26px; margin: 48px 0 12px; letter-spacing: -0.01em; }
+h3 { font-size: 19px; margin: 28px 0 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.card h3 { margin-top: 0; }
+.card p { margin: 0; color: var(--muted); font-size: 16px; }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; align-items: start; }
+.steps figure { margin: 0; }
+.steps img { max-height: 560px; object-fit: contain; }
+pre { background: var(--code-bg); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-size: 14px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.note { background: var(--note-bg); border: 1px solid var(--note-line); border-radius: 10px; padding: 12px 16px; font-size: 15px; }
+ul { padding-left: 20px; }
+footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="tag">Unofficial fan project · free and open source</span>
+    <h1>Claude Desktop Wallpaper</h1>
+    <p class="lead">Put your own photo behind the conversation in the Claude desktop app, still or moving. Keep several wallpapers in a panel inside the app, switch with one click, and let Claude help you decide how a picture should move.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/un1876/claude-desktop-wallpaper#install">Install</a>
+      <a class="btn" href="https://github.com/un1876/claude-desktop-wallpaper">View on GitHub</a>
+      <a class="btn" href="#ko">한국어</a>
+    </div>
+  </header>
+
+  <figure>
+    <img src="v2-app.png" width="1400" height="707" alt="The Claude desktop app with a landscape wallpaper behind the conversation, seen through the frosted glass of the chat">
+    <figcaption>A wallpaper behind the conversation. The chat keeps a frosted glass panel so text stays readable.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="v2-demo.gif" width="1200" height="675" loading="lazy" alt="From the wallpaper list to a new moving wallpaper: choose a photo, frame it, let Claude read it, try the motion on the background, save">
+    <figcaption>From choosing a photo to a moving wallpaper, all in a panel inside the app.</figcaption>
+  </figure>
+
+  <h2>What it does</h2>
+  <div class="grid">
+    <div class="card"><h3>Your photo as the background</h3><p>Any photo becomes the Claude desktop app's background, behind the conversation in the Code tab.</p></div>
+    <div class="card"><h3>A panel inside the app</h3><p>Type <code>/wallpaper</code>. Pick, make, edit or delete wallpapers without leaving the app.</p></div>
+    <div class="card"><h3>Moving wallpapers</h3><p>Claude looks at your photo and helps you add motion: swaying flowers and hair, glinting water, drifting mist, twinkling lights.</p></div>
+    <div class="card"><h3>macOS and Windows</h3><p>Nothing extra to install. The photo is converted inside the plugin with WebAssembly, the same on both systems.</p></div>
+    <div class="card"><h3>Easy on your computer</h3><p>Motion comes in short gusts and the picture rests in between, which cuts the app's CPU use with a moving wallpaper by about 40%.</p></div>
+    <div class="card"><h3>Stays on your computer</h3><p>Wallpapers are kept in <code>~/.claude/wallpapers</code>. Your photo is only sent to Claude when you ask it to analyze the picture.</p></div>
+  </div>
+
+  <h2>How it works</h2>
+  <div class="steps">
+    <figure>
+      <img src="v2-edit.gif" width="620" height="1080" loading="lazy" alt="The editor: drag the frame on the whole photo, zoom in, change darkening and the glass behind the chat">
+      <figcaption><strong>1. Make a wallpaper.</strong> Choose a photo, drag the frame, set zoom, darkening and the glass behind the chat.</figcaption>
+    </figure>
+    <figure>
+      <img src="v2-analyze.gif" width="620" height="1080" loading="lazy" alt="Analyze the photo: Claude describes it part by part and suggests motion">
+      <figcaption><strong>2. Add motion.</strong> Claude describes the photo; you correct it and chat about how it should move.</figcaption>
+    </figure>
+  </div>
+  <figure>
+    <img src="v2-try.gif" width="1200" height="675" loading="lazy" alt="Trying the motion on the background behind the conversation before saving">
+    <figcaption><strong>3. Try it on the background</strong> before anything is saved, then save it to your list.</figcaption>
+  </figure>
+
+  <h2 id="install">Install</h2>
+  <p>In a terminal Claude Code session:</p>
+  <pre><code>/plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wallpaper</code></pre>
+  <p>From a shell:</p>
+  <pre><code>claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wallpaper</code></pre>
+  <p>In the desktop app: click <strong>+</strong> next to the prompt box, then <strong>Plugins</strong>, <strong>Add marketplace</strong> with <code>un1876/claude-desktop-wallpaper</code>, then <strong>Add plugin</strong>. Open a new session in the Code tab and type <code>/wallpaper</code>.</p>
+
+  <h2>Good to know</h2>
+  <ul>
+    <li>Works in the Claude desktop app (Code tab). The terminal and editors don't draw backgrounds.</li>
+    <li>The photo is redrawn as runs of colour, so it comes out at a lower resolution than the original.</li>
+    <li>Motion moves small things (hair tips, flowers, light on water); people can't turn or walk.</li>
+    <li>Theme support in the app is new and may change between versions.</li>
+  </ul>
+
+  <div class="note">Claude Desktop Wallpaper is an unofficial fan project. It is not made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic.</div>
+
+  <section id="ko" lang="ko">
+    <h2>한국어 요약</h2>
+    <p><strong>Claude 데스크톱 앱 배경화면</strong> 플러그인입니다. Claude 데스크톱 앱(Code 탭)의 대화 뒤에 내 사진을 배경으로 깔 수 있고, 멈춘 배경도 움직이는 배경도 됩니다. 앱 안의 패널(<code>/wallpaper</code>)에서 배경을 여러 개 만들어 두고 한 번에 바꾸며, 사진을 어떻게 움직일지는 Claude와 상의해서 정합니다. macOS와 Windows에서 따로 설치할 것 없이 동작합니다.</p>
+    <p>자세한 사용법은 <a href="https://github.com/un1876/claude-desktop-wallpaper/blob/main/README.ko.md">한국어 README</a>에 있습니다. 비공식 팬 프로젝트이며 Anthropic이 만들거나 보증한 것이 아닙니다.</p>
+  </section>
+
+  <footer>
+    <p>MIT License · <a href="https://github.com/un1876/claude-desktop-wallpaper">github.com/un1876/claude-desktop-wallpaper</a></p>
+  </footer>
+</div>
+</body>
+</html>

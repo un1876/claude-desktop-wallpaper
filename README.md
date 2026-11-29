@@ -1,6 +1,6 @@
 # Claude Desktop Wallpaper
 
-**English** | [한국어](README.ko.md)
+**English** | [한국어](README.ko.md) · Homepage: https://un1876.github.io/claude-desktop-wallpaper/
 
 Put your own photo behind the conversation in the **Claude desktop app** (Code tab), still or moving.
 Make and keep several wallpapers in a panel inside the app, switch between them with one click, and let Claude help you choose how a picture should move.

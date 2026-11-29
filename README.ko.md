@@ -1,6 +1,6 @@
 # Claude Desktop Wallpaper
 
-[English](README.md) | **한국어**
+[English](README.md) | **한국어** · 홈페이지: https://un1876.github.io/claude-desktop-wallpaper/
 
 **Claude 데스크톱 앱**(Code 탭)의 대화 뒤에 내 사진을 배경으로 깝니다. 멈춘 배경도, 움직이는 배경도 됩니다.
 앱 안의 패널에서 배경을 여러 개 만들어 두고 한 번에 바꿀 수 있고, 사진을 어떻게 움직일지는 Claude와 상의해서 정할 수 있습니다.

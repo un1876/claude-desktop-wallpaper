@@ -1,8 +1,11 @@
-// Runs the conversion outside the plugin, in macOS's own JavaScript engine
-// (jsc), because a plugin hook may compute for at most 10 seconds and a large
-// photo takes longer there. Built into bin/convert-runner.js with:
-//   deno bundle tools/convert-runner.ts -o bin/convert-runner.js
-// Usage: jsc bin/convert-runner.js -- <bmp> <out.svg> <aspect> <zoom> <panX> <panY> <dim> <moving 0|1>
+// Runs the photo conversion in macOS's own JavaScript engine (jsc), outside the plugin.
+//
+// A plugin hook may compute for at most 10 seconds of its own time, and converting a large photo takes
+// longer than that in the plugin runtime; a separate process is not counted against the hook.
+//
+// Build: deno bundle tools/convert-runner.ts -o bin/convert-runner.js
+// Usage: jsc bin/convert-runner.js -- <bmp> <out.svg> <aspect> <zoom> <panX> <panY> <dim> <moving 0|1> [overview]
+// Prints one JSON line: the result's size and colours, the clamped pan, the photo's size and the time taken.
 import { convert, cropOf, decodeBmp, overview } from '../hooks/convert.ts'
 
 const g = globalThis as unknown as {

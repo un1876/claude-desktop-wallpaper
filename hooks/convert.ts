@@ -1,13 +1,33 @@
-// The editor's conversion: a decoded photo, framed, darkened and redrawn as
-// runs of colour in up to two SVG layers, with the canvas work (decode, crop,
-// scale) done by hand, since neither the plugin nor jsc has a canvas.
+// Redraws a photo as an SVG the Claude desktop app can use as a background.
+//
+// The app draws backgrounds from SVG alone and drops embedded images, so the photo becomes horizontal
+// runs of colour: one stroked path per palette colour. Decoding, cropping and scaling are done by hand
+// because neither the plugin runtime nor JavaScriptCore (where this runs, see tools/convert-runner.ts)
+// has a canvas.
 
+/** RGBA pixels of a decoded image, row by row from the top-left, 4 bytes per pixel. */
 export type Pixels = { width: number; height: number; rgba: Uint8Array }
+
+/**
+ * How the photo is framed.
+ *
+ * `aspect` is the frame's width over its height. `zoom` is 1 when the photo just covers the frame
+ * (as CSS `cover`) and grows as the frame shrinks over it. `panX`/`panY` move the photo's centre away
+ * from the frame's centre, in fractions of the frame. `dim` is the share of black laid over the
+ * photo (0 to 1) so text stays readable.
+ */
 export type Frame = { aspect: number; zoom: number; panX: number; panY: number; dim: number }
+
+/** A converted picture: the SVG text, its size in pixels, colour and layer counts, and its length in characters. */
 export type Converted = { svg: string; width: number; height: number; colours: number; layers: number; chars: number }
 
-// A BMP as sips writes it (24 or 32 bits, bottom-up or top-down), from a
-// binary string (one char per byte).
+/**
+ * Decodes a BMP as `sips` writes it.
+ *
+ * @param bin - The file's bytes as a binary string (one character per byte).
+ * @returns The pixels, or `undefined` if the file is not a 24- or 32-bit BMP. Rows may be stored bottom-up
+ *   or top-down; both are returned top-down.
+ */
 export function decodeBmp(bin: string): Pixels | undefined {
   if (bin.slice(0, 2) !== 'BM') return undefined
   const u32 = (o: number): number => (bin.charCodeAt(o) | (bin.charCodeAt(o + 1) << 8) | (bin.charCodeAt(o + 2) << 16) | (bin.charCodeAt(o + 3) << 24)) >>> 0
@@ -34,8 +54,14 @@ export function decodeBmp(bin: string): Pixels | undefined {
   return { width, height, rgba }
 }
 
-// Where the frame falls on the photo: the photo covers the frame (as CSS
-// "cover"), zoomed, and moved by pan (fractions of the frame), kept inside.
+/**
+ * Finds the part of the photo the frame shows.
+ *
+ * @param src - The photo; only its size is used.
+ * @param f - The frame.
+ * @returns The crop in photo pixels (`sx`, `sy`, `sw`, `sh`), and the pan clamped so the crop stays inside
+ *   the photo.
+ */
 export function cropOf(src: Pixels, f: Frame): { sx: number; sy: number; sw: number; sh: number; panX: number; panY: number } {
   let sw = src.width, sh = sw / f.aspect
   if (sh > src.height) { sh = src.height; sw = sh * f.aspect }
@@ -46,8 +72,16 @@ export function cropOf(src: Pixels, f: Frame): { sx: number; sy: number; sw: num
   return { sx, sy, sw, sh, panX, panY }
 }
 
-// The framed photo at width x height, each output pixel the average of the
-// photo pixels it covers, then darkened.
+/**
+ * Renders the framed, darkened photo at a given width.
+ *
+ * Each output pixel averages a sample of the photo pixels it covers (at most about 4 x 4), which is
+ * enough at the reductions used here and keeps large photos fast.
+ *
+ * @param src - The photo.
+ * @param f - The frame.
+ * @param width - Output width in pixels; the height follows from `f.aspect`.
+ */
 export function framed(src: Pixels, f: Frame, width: number): Pixels {
   const height = Math.round(width / f.aspect)
   const { sx, sy, sw, sh } = cropOf(src, f)
@@ -73,7 +107,8 @@ export function framed(src: Pixels, f: Frame, width: number): Pixels {
   return { width, height, rgba: out }
 }
 
-// Median-cut palette from a sample of the pixels, then each pixel to its nearest colour.
+// median-cut palette from about 40,000 sampled pixels, then each pixel mapped to its nearest colour
+// (weighted by perceived brightness); the lookup is cached on 6-bit colour keys since photos repeat them
 function quantize(data: Uint8Array, n: number, k: number): { palette: string[]; index: Uint8Array } {
   const step = Math.max(1, Math.floor(n / 40000))
   const sample: number[][] = []
@@ -122,7 +157,7 @@ function quantize(data: Uint8Array, n: number, k: number): { palette: string[]; 
   return { palette, index }
 }
 
-// Each pixel takes the commonest colour of its 3 x 3 neighbourhood: fewer lone pixels, fewer runs.
+// each pixel takes the commonest colour of its 3 x 3 neighbourhood: lone pixels would each cost a run
 function modeFilter(idx: Uint8Array, w: number, h: number): Uint8Array {
   const out = new Uint8Array(idx.length)
   const tally = new Uint16Array(256)
@@ -147,7 +182,8 @@ function modeFilter(idx: Uint8Array, w: number, h: number): Uint8Array {
   return out
 }
 
-// The picture as stroke runs, one path per colour, packed into layers.
+// one stroked path per colour, runs written relative to the previous one where that is shorter, the
+// commonest colour as a background rect; paths are packed largest first into at most maxLayers layers
 function encode(px: Pixels, colours: number, layerBudget: number, maxLayers: number, budget: number): Converted & { fits: boolean } {
   const { width, height } = px
   const { palette, index } = quantize(px.rgba, width * height, colours)
@@ -177,6 +213,7 @@ function encode(px: Pixels, colours: number, layerBudget: number, maxLayers: num
     paths.push(`<path stroke="${palette[k]}" d="${parts.join('')}"/>`)
   }
   const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid slice">`
+  // rows 1.2 units tall overlap slightly, which hides the seams a scaled-down 1-unit row leaves
   const strokes = '<g fill="none" stroke-width="1.2" transform="translate(0 .5)">'
   const close = '</g></g></svg>'
   const groundRect = `<rect width="${width}" height="${height}" fill="${palette[ground]}"/>`
@@ -198,9 +235,23 @@ function encode(px: Pixels, colours: number, layerBudget: number, maxLayers: num
   return { fits: svg.length <= budget, svg, width, height, colours: palette.length, layers: docs.length, chars: svg.length }
 }
 
-// The largest picture that fits: for each colour count, the widest width
-// whose text fits (a few trials), preferring size over colours.
+/**
+ * Converts the framed part of a photo into the largest runs-of-colour SVG that fits the app's limits.
+ *
+ * For each colour count (40, 32, 24, 16) the widest output width whose SVG fits is found by a short
+ * binary search between 240 and 1920 px. A clearly wider result (20% or more) is preferred over more
+ * colours, and the search stops once a result is at least 960 px wide.
+ *
+ * @param src - The decoded photo.
+ * @param f - The frame over `src`, and the dim applied to it.
+ * @param moving - Whether the wallpaper will carry motion. The app animates a background only when it is a
+ *   single SVG, so a moving picture is one layer with room left for the motion; a still one may use two.
+ * @returns The SVG and its size, colour count, layer count and length, or `undefined` if even the narrowest
+ *   width does not fit at 16 colours.
+ */
 export function convert(src: Pixels, f: Frame, moving: boolean): Converted | undefined {
+  // the app draws at most 131,072 characters per SVG and about 262,144 per background; the budgets keep a
+  // margin under those, and a moving picture leaves about 13,000 characters for its motion
   const layerBudget = moving ? 118000 : 125000
   const budget = moving ? 118000 : 250000
   const maxLayers = moving ? 1 : 2
@@ -223,7 +274,12 @@ export function convert(src: Pixels, f: Frame, moving: boolean): Converted | und
   return best ? { svg: best.svg, width: best.width, height: best.height, colours: best.colours, layers: best.layers, chars: best.chars } : undefined
 }
 
-// The whole photo, small, for the map the frame is dragged over.
+/**
+ * Draws the whole photo small, for the map the frame is dragged over in the editor.
+ *
+ * @param src - The photo.
+ * @param width - Width of the map in pixels.
+ */
 export function overview(src: Pixels, width: number): string {
   const f: Frame = { aspect: src.width / src.height, zoom: 1, panX: 0, panY: 0, dim: 0 }
   return encode(framed(src, f, width), 24, 1e9, 1, 1e9).svg

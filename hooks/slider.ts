@@ -1,17 +1,17 @@
 import type { ClientModule } from 'claude-code'
 
-// A slider drawn in the wallpapers panel: drag along the bar (or click on it)
-// to set any value between min and max, as the web editor's range inputs do.
-// While dragging it posts the value; on release it posts it as final, which
-// is when the plugin redraws the picture.
+// A slider for the Wallpapers panel, drawn in cells by a Client surface module.
+//
+// Pressing or dragging along the bar sets any value between `min` and `max`. Each move posts the value
+// to the plugin; releasing posts it again with `final: true`, which is when the plugin redraws the
+// picture (redrawing on every move would convert the photo dozens of times a second).
 type Props = { name: string; label: string; min: number; max: number; value: number; unit: string; scale?: number }
 type State = { value?: number; dragging?: boolean }
 
 const Slider: ClientModule<Props, State> = (p, s) => {
   const { Box, Text } = s.elements
   const value = s.state?.dragging ? (s.state.value ?? p.value) : p.value
-  // Drawn with boxes sized in cells, not line characters: on the desktop a
-  // character is not one cell wide, and a bar of them ran past the end.
+  // boxes sized in cells, not line characters: on the desktop a character is wider than a cell
   const width = Math.max(10, (s.columns || 40) - 1)
   const at = Math.round(((value - p.min) / (p.max - p.min)) * (width - 1))
   const shown = Math.round(value * (p.scale ?? 1))

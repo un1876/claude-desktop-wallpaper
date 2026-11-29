@@ -1,10 +1,11 @@
 import type { ClientModule } from 'claude-code'
 
-// Laid over the whole-photo map in the wallpapers panel and drawing nothing:
-// drag inside the frame to move it, or click outside it to centre it there.
-// The map itself (the photo, the frame) is an Svg the plugin redraws as the
-// frame moves. The box this sits in has a size in cells, so this gets one too
-// (laid over a picture with no size, it got none and took no clicks).
+// The drag area over the whole-photo map in the Wallpapers panel, drawn by a Client surface module.
+//
+// It draws nothing: the map (photo and frame) is an Svg the plugin redraws as the frame moves. Dragging
+// inside the frame posts how far the pointer moved, in fractions of the map; a click outside the frame
+// posts where, so the frame can be centred there. It sits in a box sized in cells because a Client
+// takes its size from its box, and a box sized only by a picture has none.
 type Frame = { x: number; y: number; w: number; h: number }
 type State = { lastX?: number; lastY?: number; dragging?: boolean }
 

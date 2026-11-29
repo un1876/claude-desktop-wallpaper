@@ -127,7 +127,9 @@ Deleting a wallpaper moves its files to the Trash, so a slip can be undone from 
 
 | Path | What it is |
 | --- | --- |
-| `hooks/register.tsx` | The plugin: commands, the Wallpapers panel, the library, motion, Downloads watching |
+| `hooks/register.tsx` | The plugin: commands, the Wallpapers panel, the editor, the library and the motion chat |
+| `hooks/motion.ts` | The motion kinds and their timing (gusts, a shared clock) |
+| `hooks/pictures.ts` | What the app can draw, thumbnails and the chat-glass preview |
 | `hooks/convert.ts` | Redraws a photo as runs of colour |
 | `hooks/slider.ts`, `hooks/drag.ts` | The panel's sliders and the whole-photo map |
 | `bin/convert-runner.js` | Runs the conversion in JavaScriptCore; built from `tools/convert-runner.ts` with `deno bundle` |

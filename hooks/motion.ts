@@ -1,0 +1,359 @@
+// Motion for a wallpaper: CSS animation laid over a picture drawn as runs of colour, or over copies of
+// parts of it. Everything here works on the picture's text; nothing calls the plugin API.
+//
+// The app redraws the whole background whenever anything in it changes, so the cost of motion follows how
+// often something changes, not how much of the picture moves. Measured in Chrome at 2000 x 1250 retina: a
+// still picture 2% CPU, the same picture always moving 43%, moving in gusts 15%. Hence the timing below.
+
+/** An area of the picture, in fractions of its width and height from the top-left corner. */
+export type Region = { x: number; y: number; w: number; h: number }
+
+/**
+ * One kind of motion over one area.
+ *
+ * `kind` is one of shimmer, twinkle, drift, flicker, petals, gust or sway. `strength` is subtle, normal or
+ * strong. `color` overrides the light's colour. `tone` (sway only) picks which colours in the area move:
+ * light, dark or any. `pivot` (sway only) is the edge each part is held by: bottom for flowers, top for
+ * hair or a hem.
+ */
+export type Effect = { kind: string; region: Region; strength?: string; color?: string; tone?: string; pivot?: string }
+
+// seeded, so the same effects always draw the same picture
+function rng(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const n1 = (v: number): string => String(Math.round(v * 10) / 10)
+
+/** The picture's viewBox size, in its own units. */
+export function sizeOf(svg: string): { W: number; H: number } {
+  const m = /viewBox="0 0 (\d+) (\d+)"/.exec(svg)
+  return m ? { W: Number(m[1]), H: Number(m[2]) } : { W: 1000, H: 625 }
+}
+
+function clampRegion(r: Region): Region {
+  const x = Math.max(0, Math.min(1, r.x))
+  const y = Math.max(0, Math.min(1, r.y))
+  return { x, y, w: Math.max(0.01, Math.min(1 - x, r.w)), h: Math.max(0.01, Math.min(1 - y, r.h)) }
+}
+
+const AMOUNT: Record<string, number> = { subtle: 0.6, normal: 1, strong: 1.6 }
+
+// the picture's runs, so effects can sit on light that is already there (lit water, stars)
+type Run = { x: number; y: number; len: number; lum: number }
+
+function runsOf(svg: string): Run[] {
+  const runs: Run[] = []
+  for (const p of svg.matchAll(/<path stroke="#([0-9a-f]{6})" d="([^"]*)"/g)) {
+    const hex = p[1] ?? '000000'
+    const lum = (0.2126 * parseInt(hex.slice(0, 2), 16) + 0.7152 * parseInt(hex.slice(2, 4), 16) + 0.0722 * parseInt(hex.slice(4, 6), 16)) / 255
+    let x = 0, y = 0
+    for (const m of (p[2] ?? '').matchAll(/([Mm])(-?\d+) (-?\d+)h(\d+)/g)) {
+      if (m[1] === 'M') { x = Number(m[2]); y = Number(m[3]) } else { x += Number(m[2]); y += Number(m[3]) }
+      const len = Number(m[4])
+      runs.push({ x, y, len, lum })
+      x += len
+    }
+  }
+  return runs
+}
+
+function inRegion(r: Run, X: number, Y: number, RW: number, RH: number): boolean {
+  return r.y >= Y && r.y <= Y + RH && r.x + r.len >= X && r.x <= X + RW
+}
+
+// runs in the area's brightest fifth of colours
+function brightRuns(runs: readonly Run[], X: number, Y: number, RW: number, RH: number): Run[] {
+  const inside = runs.filter(r => inRegion(r, X, Y, RW, RH))
+  if (inside.length === 0) return []
+  const lums = inside.map(r => r.lum).sort((a, b) => a - b)
+  const cut = Math.max(0.45, lums[Math.floor(lums.length * 0.8)] ?? 0)
+  return inside.filter(r => r.lum >= cut)
+}
+
+// wind effects (sway, petals, gust, drift) move together for GUST seconds every CYCLE seconds and rest in
+// between, stepping FPS times a second; a picture that rests is not redrawn. Ambient effects (shimmer,
+// twinkle, flicker) change on one shared TICK clock so their changes land on the same frames.
+const CYCLE = 12
+const GUST = 3.6
+const FPS = 8
+const TICK = 0.3
+// the gust's share of the cycle, in %
+const G = (GUST / CYCLE) * 100
+const pc = (f: number): string => `${n1(f * G)}%`
+const steps = (seconds: number, perSecond: number): string => `steps(${Math.max(1, Math.round(seconds * perSecond))})`
+const onTick = (sec: number): string => n1(Math.round(sec / TICK) * TICK)
+const onFrame = (sec: number): string => n1(Math.round(sec * FPS) / FPS)
+
+// one effect's CSS and shapes, in the picture's own units
+function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly Run[]): { css: string; body: string } {
+  const r = clampRegion(fx.region)
+  const X = r.x * W, Y = r.y * H, RW = r.w * W, RH = r.h * H
+  const amt = AMOUNT[fx.strength ?? 'normal'] ?? 1
+  const rand = rng(1000 + k * 7919)
+  const area = (RW * RH) / 1000
+  const id = `e${k}`
+
+  if (fx.kind === 'shimmer') {
+    // short dashes of light, mostly on the lit runs already there, in 8 groups with their own beat
+    const color = fx.color ?? '#fff1d6'
+    const lit = brightRuns(runs, X, Y, RW, RH)
+    const count = Math.min(600, Math.round(area * 5 * amt))
+    const groups: string[][] = Array.from({ length: 8 }, () => [])
+    for (let i = 0; i < count; i++) {
+      let x: number, y: number, len: number
+      if (lit.length > 0 && rand() < 0.8) {
+        const run = lit[Math.floor(rand() * lit.length)] ?? lit[0]!
+        len = Math.min(run.len, 2 + rand() * 7)
+        x = run.x + rand() * Math.max(0, run.len - len)
+        y = run.y
+      } else {
+        x = X + rand() * RW
+        y = Y + rand() * RH
+        len = 1.5 + rand() * 4
+      }
+      groups[i % 8]!.push(`M${n1(x)} ${n1(y)}h${n1(len)}`)
+    }
+    // four equal steps of 2 ticks each, so every change lands on the shared clock
+    let css = `@keyframes ${id}f{0%,100%{opacity:0}25%{opacity:.9}50%{opacity:.25}75%{opacity:.7}}`
+    let body = `<g class="${id}" stroke="${color}" stroke-width="1.2" stroke-linecap="round" fill="none">`
+    groups.forEach((g, j) => {
+      css += `.${id}g${j}{animation:${id}f ${n1(8 * TICK)}s steps(2) ${onTick(j * TICK)}s infinite}`
+      body += `<path class="${id}g${j}" d="${g.join('')}"/>`
+    })
+    return { css, body: body + '</g>' }
+  }
+
+  if (fx.kind === 'twinkle') {
+    // the picture's own small bright spots pulse; a few are added only where it has almost none
+    const color = fx.color ?? '#fff6e0'
+    const stars = brightRuns(runs, X, Y, RW, RH).filter(s => s.len <= 3)
+    const groups: string[][] = Array.from({ length: 6 }, () => [])
+    let i = 0
+    for (const s of stars.slice(0, 140)) groups[i++ % 6]!.push(`M${n1(s.x - 0.3)} ${s.y}h${n1(s.len + 0.6)}`)
+    const extra = stars.length >= 12 ? Math.round(area * 0.03 * amt) : Math.round(area * 0.12 * amt)
+    for (let j = 0; j < Math.min(120, extra); j++) {
+      groups[i++ % 6]!.push(`M${n1(X + rand() * RW)} ${n1(Y + rand() * RH)}h${n1(0.8 + rand() * 1.2)}`)
+    }
+    let css = `@keyframes ${id}t{0%,100%{opacity:.15}50%{opacity:1}}`
+    let body = `<g stroke="${color}" stroke-width="1.4" stroke-linecap="round" fill="none">`
+    groups.forEach((g, j) => {
+      const half = (4 + j) * TICK // each group its own pace, still on the clock
+      css += `.${id}g${j}{animation:${id}t ${n1(2 * half)}s steps(${4 + j}) ${onTick(rand() * 2 * half)}s infinite}`
+      body += `<path class="${id}g${j}" d="${g.join('')}"/>`
+    })
+    return { css, body: body + '</g>' }
+  }
+
+  if (fx.kind === 'drift') {
+    // soft-edged patches of mist, clipped to the area
+    const color = fx.color ?? '#e6e1ea'
+    // spans two cycles: out in one gust, back in the next
+    const d = n1(RW * 0.06 * amt)
+    const half = G / 2
+    let css = `@keyframes ${id}m{0%,${n1(50 + half)}%,100%{transform:translateX(-${d}px)}${n1(half)}%,50%{transform:translateX(${d}px)}}`
+    let body = `<defs><clipPath id="${id}c"><rect x="${n1(X)}" y="${n1(Y)}" width="${n1(RW)}" height="${n1(RH)}"/></clipPath>` +
+      `<radialGradient id="${id}r"><stop offset="0" stop-color="${color}" stop-opacity="${n1(0.22 * amt)}"/>` +
+      `<stop offset=".6" stop-color="${color}" stop-opacity="${n1(0.08 * amt)}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient></defs>` +
+      `<g clip-path="url(#${id}c)">`
+    for (let j = 0; j < 3; j++) {
+      css += `.${id}b${j}{animation:${id}m ${2 * CYCLE}s ${steps(GUST, FPS)} ${onFrame(j * 0.25)}s infinite}`
+      body += `<ellipse class="${id}b${j}" cx="${n1(X + RW * (0.2 + rand() * 0.6))}" cy="${n1(Y + RH * (0.3 + rand() * 0.4))}" ` +
+        `rx="${n1(RW * (0.25 + rand() * 0.15))}" ry="${n1(RH * (0.35 + rand() * 0.2))}" fill="url(#${id}r)"/>`
+    }
+    return { css, body: body + '</g>' }
+  }
+
+  if (fx.kind === 'petals') {
+    // petals cross from the right edge to the left during the gust; five shared keyframe paths keep the
+    // text small, and each petal starts at its own frame
+    const color = fx.color ?? '#f6f3ec'
+    const count = Math.min(24, Math.round((8 + area * 0.12) * amt))
+    const size = Math.max(1.5, Math.min(W, H) / 130)
+    let css = `.${id} ellipse{transform-box:fill-box;transform-origin:center}`
+    for (let k = 0; k < 5; k++) {
+      const dx = -(RW * (0.6 + rand() * 0.4))
+      const dy = RH * (0.1 + rand() * 0.3)
+      const lift = -RH * (0.05 + rand() * 0.12)
+      const spin = Math.round(360 + rand() * 540) * (k % 2 ? -1 : 1)
+      css += `@keyframes ${id}k${k}{0%{transform:translate(0,0) rotate(0deg);opacity:0}${pc(0.08)}{opacity:.95}` +
+        `${pc(0.5)}{transform:translate(${n1(dx / 2)}px,${n1(dy / 2 + lift)}px) rotate(${Math.round(spin / 2)}deg)}` +
+        `${pc(0.92)}{opacity:.9}${pc(1)},100%{transform:translate(${n1(dx)}px,${n1(dy)}px) rotate(${spin}deg);opacity:0}}`
+    }
+    let body = `<g class="${id}" fill="${color}" stroke="#b9b2a4" stroke-width="${n1(size * 0.18)}">`
+    for (let i = 0; i < count; i++) {
+      body += `<ellipse style="animation:${id}k${i % 5} ${CYCLE}s ${steps(GUST / 2, FPS)} ${onFrame(rand() * 0.8)}s infinite" ` +
+        `cx="${n1(X + RW * (0.55 + rand() * 0.45))}" cy="${n1(Y + rand() * RH * 0.8)}" rx="${n1(size * (1 + rand() * 0.6))}" ry="${n1(size * 0.5)}"/>`
+    }
+    return { css, body: body + '</g>' }
+  }
+
+  if (fx.kind === 'gust') {
+    // a soft band of light crosses the area once per gust, right to left
+    const color = fx.color ?? '#ffffff'
+    const band = RW * 0.35
+    const css = `@keyframes ${id}g{0%{transform:translateX(${n1(RW)}px)}${pc(1)},100%{transform:translateX(${n1(-band)}px)}}` +
+      `.${id}{animation:${id}g ${CYCLE}s ${steps(GUST, FPS)} infinite}`
+    const body = `<defs><clipPath id="${id}c"><rect x="${n1(X)}" y="${n1(Y)}" width="${n1(RW)}" height="${n1(RH)}"/></clipPath>` +
+      `<linearGradient id="${id}l"><stop offset="0" stop-color="${color}" stop-opacity="0"/><stop offset=".5" stop-color="${color}" stop-opacity="${n1(0.16 * amt)}"/>` +
+      `<stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>` +
+      `<g clip-path="url(#${id}c)"><rect class="${id}" x="${n1(X)}" y="${n1(Y)}" width="${n1(band)}" height="${n1(RH)}" fill="url(#${id}l)"/></g>`
+    return { css, body }
+  }
+
+  if (fx.kind === 'flicker') {
+    // a glow whose brightness wavers unevenly on the shared clock
+    const color = fx.color ?? '#ffcf8a'
+    const top = n1(0.22 * amt)
+    const css = `@keyframes ${id}k{0%,100%{opacity:.05}16.7%{opacity:${top}}33.3%{opacity:.08}50%{opacity:${n1(0.14 * amt)}}66.7%{opacity:.04}83.3%{opacity:${top}}}` +
+      `.${id}{animation:${id}k ${n1(12 * TICK)}s steps(2) infinite}`
+    const body = `<defs><radialGradient id="${id}r"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient></defs>` +
+      `<ellipse class="${id}" cx="${n1(X + RW / 2)}" cy="${n1(Y + RH / 2)}" rx="${n1(RW / 2)}" ry="${n1(RH / 2)}" fill="url(#${id}r)"/>`
+    return { css, body }
+  }
+
+  return { css: '', body: '' }
+}
+
+/** One colour of a picture and its runs, in picture units. */
+export type ColourRuns = { hex: string; runs: { x: number; y: number; len: number }[] }
+
+/**
+ * Reads a picture's stroke paths.
+ *
+ * @param svg - A picture made of `<path stroke="#rrggbb" d="M x y h n m dx dy h n ...">` runs.
+ * @returns Each colour with its runs (absolute), and the text before the first path and after the last,
+ *   or `undefined` when the picture has no such paths.
+ */
+export function parsePaths(svg: string): { pre: string; paths: ColourRuns[]; post: string } | undefined {
+  const re = /<path stroke="#([0-9a-f]{6})" d="([^"]*)"\/>/g
+  const paths: ColourRuns[] = []
+  let first = -1, last = -1
+  for (const p of svg.matchAll(re)) {
+    if (first < 0) first = p.index ?? 0
+    last = (p.index ?? 0) + p[0].length
+    const runs: { x: number; y: number; len: number }[] = []
+    let x = 0, y = 0
+    for (const m of (p[2] ?? '').matchAll(/([Mm])(-?\d+) (-?\d+)h(\d+)/g)) {
+      if (m[1] === 'M') { x = Number(m[2]); y = Number(m[3]) } else { x += Number(m[2]); y += Number(m[3]) }
+      const len = Number(m[4])
+      runs.push({ x, y, len })
+      x += len
+    }
+    paths.push({ hex: p[1] ?? '000000', runs })
+  }
+  if (first < 0) return undefined
+  return { pre: svg.slice(0, first), paths, post: svg.slice(last) }
+}
+
+function encodeRuns(runs: readonly { x: number; y: number; len: number }[]): string {
+  let out = '', px: number | undefined, py = 0
+  for (const r of runs) {
+    const abs = `M${r.x} ${r.y}`
+    const rel = px === undefined ? abs : `m${r.x - px} ${r.y - py}`
+    out += (rel.length < abs.length ? rel : abs) + `h${r.len}`
+    px = r.x + r.len; py = r.y
+  }
+  return out
+}
+
+function lumOf(hex: string): number {
+  return (0.2126 * parseInt(hex.slice(0, 2), 16) + 0.7152 * parseInt(hex.slice(2, 4), 16) + 0.0722 * parseInt(hex.slice(4, 6), 16)) / 255
+}
+
+// copies the area's chosen runs into 4 upright bands that lean in turn from right to left; the picture
+// keeps its own runs underneath, because only some colours move and moving them out would leave gaps
+function swayParts(fx: Effect, k: number, W: number, H: number, paths: ColourRuns[], filter: string): { css: string; body: string } {
+  const r = clampRegion(fx.region)
+  const X = r.x * W, Y = r.y * H, RW = r.w * W, RH = r.h * H
+  const amt = AMOUNT[fx.strength ?? 'normal'] ?? 1
+  const id = `e${k}`
+  const inside = (run: { x: number; y: number; len: number }) => run.y >= Y && run.y <= Y + RH && run.x >= X && run.x + run.len <= X + RW
+  const lums = paths.flatMap(p => p.runs.filter(inside).map(() => lumOf(p.hex))).sort((a, b) => a - b)
+  if (lums.length === 0) return { css: '', body: '' }
+  const light = Math.max(0.45, lums[Math.floor(lums.length * 0.75)] ?? 0)
+  const dark = Math.min(0.3, lums[Math.floor(lums.length * 0.3)] ?? 1)
+  const wants = (hex: string) => fx.tone === 'light' ? lumOf(hex) >= light : fx.tone === 'dark' ? lumOf(hex) <= dark : true
+  const BANDS = 4
+  const bands: Map<string, { x: number; y: number; len: number }[]>[] = Array.from({ length: BANDS }, () => new Map())
+  // at most 260 runs per effect (every n-th) so the copies fit in the ~13,000 characters left for motion
+  const chosen = paths.filter(p => wants(p.hex)).reduce((n, p) => n + p.runs.filter(inside).length, 0)
+  const every = Math.max(1, Math.ceil(chosen / 260))
+  let seen = 0
+  for (const p of paths) {
+    if (!wants(p.hex)) continue
+    for (const run of p.runs) {
+      if (!inside(run)) continue
+      if (seen++ % every !== 0) continue
+      const b = Math.min(BANDS - 1, Math.floor(((run.x + run.len / 2 - X) / RW) * BANDS))
+      const list = bands[b]!.get(p.hex) ?? []
+      list.push(run)
+      bands[b]!.set(p.hex, list)
+    }
+  }
+  // a lean (skew) moves the free edge about 4 picture units whatever the area's height; a small turn would
+  // barely move a short area such as a flower field
+  const sign = fx.pivot === 'top' ? -1 : 1
+  const lean = (Math.atan((4 * amt) / Math.max(8, RH)) * 180) / Math.PI
+  const origin = fx.pivot === 'top' ? '50% 0%' : '50% 100%'
+  let css = `@keyframes ${id}s{0%,${pc(1)},100%{transform:skewX(0deg)}${pc(0.35)}{transform:skewX(${n1(sign * lean)}deg)}${pc(0.7)}{transform:skewX(${n1(-sign * lean * 0.3)}deg)}}` +
+    `.${id}>g{transform-box:fill-box;transform-origin:${origin};animation:${id}s ${CYCLE}s ${steps(GUST * 0.35, FPS)} infinite}`
+  let body = `<g class="${id}"${filter} fill="none" stroke-width="1.2" transform="translate(0 .5)">`
+  bands.forEach((m, b) => {
+    if (m.size === 0) return
+    // right-hand bands lead: the gust comes from the right
+    css += `.${id}>g.b${b}{animation-delay:${onFrame((BANDS - 1 - b) * 0.25)}s}`
+    body += `<g class="b${b}">`
+    for (const [hex, runs] of m) body += `<path stroke="#${hex}" d="${encodeRuns(runs)}"/>`
+    body += '</g>'
+  })
+  return { css, body: body + '</g>' }
+}
+
+/**
+ * Lays motion over a picture.
+ *
+ * Sway copies parts of the picture into moving groups; the other kinds draw new shapes over it. All CSS
+ * goes in one `<style>`, and the motion stops when the system asks for reduced motion.
+ *
+ * @param base - A one-layer picture made of runs of colour.
+ * @param effects - The motion to add.
+ * @returns One SVG holding the picture and its motion. It can exceed `MAX_CHARS`; check it before drawing.
+ */
+export function withMotion(base: string, effects: readonly Effect[]): string {
+  const { W, H } = sizeOf(base)
+  const runs = runsOf(base)
+  let css = ''
+  let body = ''
+  let picture = base
+  const sways = effects.map((fx, k) => ({ fx, k })).filter(e => e.fx.kind === 'sway')
+  if (sways.length > 0) {
+    const parsed = parsePaths(base)
+    if (parsed) {
+      const filter = /<filter id="soft"/.test(base) ? ' filter="url(#soft)"' : ''
+      for (const { fx, k } of sways) {
+        const p = swayParts(fx, k, W, H, parsed.paths, filter)
+        css += p.css
+        body += p.body
+      }
+      picture = parsed.pre + parsed.paths.filter(p => p.runs.length > 0).map(p => `<path stroke="#${p.hex}" d="${encodeRuns(p.runs)}"/>`).join('') + parsed.post
+    }
+  }
+  effects.forEach((fx, k) => {
+    if (fx.kind === 'sway') return
+    const p = effectParts(fx, k, W, H, runs)
+    css += p.css
+    body += p.body
+  })
+  css += '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
+  const overlay = `<style>${css}</style><g data-motion="1">${body}</g>`
+  const end = picture.lastIndexOf('</svg>')
+  return picture.slice(0, end) + overlay + picture.slice(end)
+}

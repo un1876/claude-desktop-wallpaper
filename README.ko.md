@@ -127,7 +127,9 @@ Claude의 사진 분석은 대화에서 한 번의 요청입니다. 패널 채�
 
 | 경로 | 설명 |
 | --- | --- |
-| `hooks/register.tsx` | 플러그인: 명령, 배경 패널, 배경 목록, 움직임, 다운로드 감시 |
+| `hooks/register.tsx` | 플러그인: 명령, 배경 패널, 편집기, 배경 목록, 움직임 채팅 |
+| `hooks/motion.ts` | 움직임 종류와 타이밍 (바람, 공용 시계) |
+| `hooks/pictures.ts` | 앱이 그릴 수 있는지 검사, 썸네일, 채팅 유리 미리보기 |
 | `hooks/convert.ts` | 사진을 색 줄로 다시 그림 |
 | `hooks/slider.ts`, `hooks/drag.ts` | 패널의 막대와 사진 전체 지도 |
 | `bin/convert-runner.js` | JavaScriptCore에서 변환을 실행. `tools/convert-runner.ts`를 `deno bundle`로 만든 것 |

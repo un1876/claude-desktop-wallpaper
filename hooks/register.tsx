@@ -1,14 +1,15 @@
 import type { Register, ThemeSetArgs } from 'claude-code'
-import { cropOf, type Converted, type Frame } from './convert'
-import { withMotion, type Effect, type Region } from './motion'
+import { convertPhoto, cropOf, overviewOf, type Converted, type Frame } from './convert'
+import { canMakeWallpapers, copyFile, cropToPng, ensureFolder, homeDir, hostInit, pickPhoto, preparePhoto, trash } from './host'
+import { CYCLE_MS, GUST_MS, nextGust, restOf, withMotion, type Effect, type Region } from './motion'
 import { layersOf, MAX_CHARS, problemWith, thumbnail, thumbs, withGlass } from './pictures'
 
 // Your own photo behind the conversation in the Claude desktop app, still or moving.
 //
 // `/wallpaper` opens the Wallpapers panel. Its home screen is the library of saved wallpapers; "+ New
-// wallpaper" and Edit open the editor in the same panel. The editor picks a photo with the Mac's file
-// dialog, decodes it with `sips` and redraws it as runs of colour in JavaScriptCore
-// (bin/convert-runner.js). With Motion on, Claude reads the photo once (the `wallpaper_analysis` tool) and
+// wallpaper" and Edit open the editor in the same panel. The editor picks a photo with the system's file
+// dialog, decodes it with the system's tools (host.ts: sips on macOS, PowerShell on Windows) and redraws it
+// as runs of colour in WebAssembly (convert.ts, bin/convert.wasm). With Motion on, Claude reads the photo once (the `wallpaper_analysis` tool) and
 // a small chat in the panel turns that reading into motion, which can be tried on the background before
 // it is saved.
 //
@@ -19,6 +20,7 @@ const SCENE = 'wallpaper'
 const TOOL = 'wallpaper_motion'
 
 let picture: string | undefined
+let gusts: { cancel: () => void } | undefined
 
 const ASK = (frame: string): string =>
   `[desktop-wallpaper] A wallpaper in the Wallpapers panel has motion on. Look at the picture ${frame} (the framed wallpaper) and call the wallpaper_analysis tool ` +
@@ -33,9 +35,8 @@ type Api = Parameters<Parameters<Register>[0]>[0] extends never ? never : any
 
 // working files go outside the plugin's own folder: a write inside it reloads the plugin, which would
 // drop the wallpaper being edited and blank the background
-function workDir(root: string): string {
-  const home = /^(\/Users\/[^/]+|\/home\/[^/]+)/.exec(root)?.[1] ?? root
-  return `${home}/.claude/wallpapers/.work`
+function workDir(): string {
+  return `${homeDir()}/.claude/wallpapers/.work`
 }
 
 /** The wallpaper open in the editor. Lives only in memory until it is saved. */
@@ -78,21 +79,17 @@ type Edit = {
   drafting?: boolean
 }
 let edit: Edit | undefined
-const JSC = '/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc'
 
 async function reconvert($: Api, e: Edit): Promise<void> {
-  const w = workDir($.plugin.root)
+  const w = workDir()
   const f = e.frame
-  const run = await $.process.run([JSC, `${$.plugin.root}/bin/convert-runner.js`, '--', `${w}/edit.bmp`, `${w}/edit.svg`,
-    String(f.aspect), String(f.zoom), String(f.panX), String(f.panY), String(f.dim), e.moving ? '1' : '0'], { timeoutMs: 120000 })
-  let info: { ok?: boolean; width?: number; height?: number; colours?: number; layers?: number; chars?: number; panX?: number; panY?: number; srcW?: number; srcH?: number; ms?: number; error?: string } = {}
-  try { info = JSON.parse(run.stdout.trim().split('\n').pop() ?? '{}') } catch { info = { error: run.stderr.slice(0, 200) || 'no answer' } }
-  e.frame = { ...f, panX: info.panX ?? f.panX, panY: info.panY ?? f.panY }
-  if (info.srcW) { e.srcW = info.srcW; e.srcH = info.srcH ?? e.srcH }
+  const { result, info } = await convertPhoto($, `${w}/edit.bmp`, f, e.moving)
+  e.frame = { ...f, panX: info.panX, panY: info.panY }
+  if (info.srcW) { e.srcW = info.srcW; e.srcH = info.srcH }
   e.ms = info.ms
-  if (info.ok) {
-    const svg = (await $.fs.read(`${w}/edit.svg`)).trim()
-    e.result = { svg, width: info.width ?? 0, height: info.height ?? 0, colours: info.colours ?? 0, layers: info.layers ?? 1, chars: svg.length }
+  if (result) {
+    const svg = result.svg
+    e.result = result
     // the surface keeps an Svg it has drawn under the same key, so the key changes with each result
     e.preview = thumbnail(svg, 160)
     e.rev += 1
@@ -105,14 +102,12 @@ async function reconvert($: Api, e: Edit): Promise<void> {
 
 // loads a photo into the editor with the given settings (editing a saved wallpaper) or the defaults
 async function loadPhoto($: Api, path: string, base: Partial<Edit> = {}): Promise<string> {
-  const w = workDir($.plugin.root)
+  const w = workDir()
   const bmp = `${w}/edit.bmp`
-  const conv = await $.process.run(['sips', '-Z', '1600', '-s', 'format', 'bmp', path, '--out', bmp])
-  if (conv.exitCode !== 0) return `Couldn't read that photo: ${conv.stderr.slice(0, 200)}`
-  // kept with the wallpaper so Edit can reopen it later
-  await $.process.run(['sips', '-Z', '1600', '-s', 'format', 'jpeg', path, '--out', `${w}/edit-photo.jpg`])
-  const ov = await $.process.run([JSC, `${$.plugin.root}/bin/convert-runner.js`, '--', bmp, `${w}/overview.svg`, '1', '1', '0', '0', '0', '0', 'overview'], { timeoutMs: 60000 })
-  const overviewSvg = ov.exitCode === 0 ? (await $.fs.read(`${w}/overview.svg`)).trim() : undefined
+  // the JPEG is kept with the wallpaper so Edit can reopen it later
+  const failed = await preparePhoto($, path, bmp, `${w}/edit-photo.jpg`)
+  if (failed !== undefined) return `Couldn't read that photo: ${failed}`
+  const overviewSvg = await overviewOf($, bmp)
   const e: Edit = {
     path, srcW: 0, srcH: 0, overview: overviewSvg,
     frame: { aspect: 1.6, zoom: 1, panX: 0, panY: 0, dim: 0.25 }, moving: true, gblur: 8, gop: 0.6, rev: 0,
@@ -130,11 +125,10 @@ async function loadPhoto($: Api, path: string, base: Partial<Edit> = {}): Promis
 }
 
 async function choosePhoto($: Api, given?: string): Promise<string> {
-  // the editor needs the Mac's file dialog, sips and JavaScriptCore
-  if (!/^\/Users\//.test($.plugin.root)) return 'Making wallpapers needs macOS (the Mac\'s file dialog, sips and JavaScriptCore).'
-  const pick = given ? { exitCode: 0, stdout: given, stderr: '' } : await $.process.run(['osascript', '-e', 'POSIX path of (choose file of type {"public.image"} with prompt "Choose a photo for the background")'], { timeoutMs: 600000 })
-  const path = pick.stdout.trim()
-  if (pick.exitCode !== 0 || !path) return 'No photo chosen.'
+  const unsupported = await canMakeWallpapers($)
+  if (unsupported) return unsupported
+  const path = given ?? (await pickPhoto($))
+  if (!path) return 'No photo chosen.'
   return loadPhoto($, path)
 }
 
@@ -162,7 +156,7 @@ async function saveEdit($: Api, home: string, asNew = false): Promise<string> {
   // a still wallpaper drops its motion
   const effects = e.moving ? (e.effects ?? old?.effects ?? []) : []
   const entry: Entry = { id, name: e.name?.trim() || old?.name || `Wallpaper ${entries.length + 1}`, effects, photo: `${id}.photo.jpg`, settings, analysis: e.analysis ?? old?.analysis, analysisText: e.analysisText ?? old?.analysisText }
-  await $.process.run(['cp', '-f', `${workDir($.plugin.root)}/edit-photo.jpg`, `${libDir(home)}/${id}.photo.jpg`])
+  await copyFile($, `${workDir()}/edit-photo.jpg`, `${libDir(home)}/${id}.photo.jpg`)
   await saveEntry($, home, entry, svg)
   thumbs.delete(id)
   beforePreview = undefined
@@ -290,10 +284,9 @@ async function endPreview($: Api): Promise<void> {
 // sends the photo as it is framed now to Claude for an analysis
 async function analyseEdit($: Api, e: Edit): Promise<string> {
   const c = cropOf({ width: e.srcW, height: e.srcH, rgba: new Uint8Array(0) }, e.frame)
-  const bmp = `${workDir($.plugin.root)}/edit.bmp`
-  const png = `${workDir($.plugin.root)}/frame.png`
-  await $.process.run(['sips', '-c', String(Math.round(c.sh)), String(Math.round(c.sw)), '--cropOffset', String(Math.round(c.sy)), String(Math.round(c.sx)), '-s', 'format', 'png', bmp, '--out', png])
-  await $.process.run(['sips', '-Z', '800', png])
+  const bmp = `${workDir()}/edit.bmp`
+  const png = `${workDir()}/frame.png`
+  await cropToPng($, bmp, png, c)
   e.analysing = true
   void $.prompt.submit({ text: ASK(png) })
   return 'Asked Claude to look at the photo.'
@@ -341,7 +334,7 @@ async function listEntries($: Api, home: string): Promise<Entry[]> {
 }
 
 async function saveEntry($: Api, home: string, entry: Entry, svg?: string): Promise<void> {
-  await $.process.run(['mkdir', '-p', libDir(home)])
+  await ensureFolder($, libDir(home))
   if (svg !== undefined) await $.fs.write(`${libDir(home)}/${entry.id}.svg`, svg)
   await $.fs.write(`${libDir(home)}/${entry.id}.json`, JSON.stringify(entry))
 }
@@ -366,14 +359,15 @@ function frameBox(e: Edit): { x: number; y: number; w: number; h: number } {
   return { x: c.sx / e.srcW, y: c.sy / e.srcH, w: c.sw / e.srcW, h: c.sh / e.srcH }
 }
 
-// moves a wallpaper's files to the Trash rather than deleting them, so a slip can be undone in the Finder
+// moves a wallpaper's files to the Trash or Recycle Bin rather than deleting them, so a slip can be undone
 let confirmDelete: string | undefined
 async function deleteEntry($: Api, home: string, id: string): Promise<void> {
-  const trash = `${home}/.Trash`
+  const files = []
   for (const ext of ['svg', 'json', 'photo.jpg']) {
-    const from = `${libDir(home)}/${id}.${ext}`
-    if (await $.fs.exists(from)) await $.process.run(['mv', '-f', from, `${trash}/wallpaper-${id}.${ext}`])
+    const path = `${libDir(home)}/${id}.${ext}`
+    if (await $.fs.exists(path)) files.push({ path, name: `wallpaper-${id}.${ext}` })
   }
+  await trash($, files)
   thumbs.delete(id)
   if ((await $.store.get('current')) === id) await $.store.delete('current')
   if (edit?.entryId === id) edit = undefined
@@ -387,7 +381,7 @@ async function useEntry($: Api, home: string, id: string): Promise<string> {
   const svg = entry.effects.length > 0 ? withMotion(base, entry.effects) : base
   const problem = problemWith(svg)
   if (problem) return problem
-  await $.fs.write(`${workDir($.plugin.root)}/base.svg`, base)
+  await $.fs.write(`${workDir()}/base.svg`, base)
   picture = svg
   await $.store.set('svg', svg)
   await $.store.set('current', id)
@@ -418,7 +412,7 @@ async function drawPane($: Api, e: any): Promise<any> {
     const { Box, Text, Button, Select, Client, Input } = ui
     // only the desktop and mobile surfaces draw pictures
     const Svg = 'Svg' in ui ? ui.Svg : undefined
-    const home = /^(\/Users\/[^/]+|\/home\/[^/]+)/.exec($.plugin.root)?.[1]
+    const home = homeDir()
     const entries = home ? await listEntries($, home) : []
     const current = await $.store.get('current')
     const cards = []
@@ -577,6 +571,7 @@ async function drawPane($: Api, e: any): Promise<any> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await hostInit($)
     await $.tool.register({
       name: TOOL,
       description:
@@ -641,9 +636,30 @@ export const register: Register = on => {
     })
     await $.command.register({ name: 'wallpaper', description: 'Open your wallpapers: pick one, make a new one, edit or delete' })
     await $.command.register({ name: 'wallpaper-off', description: 'Take the wallpaper off' })
-    await $.process.run(['mkdir', '-p', workDir($.plugin.root)])
+    await ensureFolder($, workDir())
     const stored = await $.store.get('svg')
     picture = typeof stored === 'string' ? stored : undefined
+    // a moving picture plays one gust every CYCLE_MS and shows its still rest in between (motion.ts says why);
+    // drawing it again, marked with the next gust's number, starts the next gust
+    gusts?.cancel()
+    let gust = 0
+    // the full moving picture whose gusts are being played; `picture` holds it during a gust and its still
+    // rest (restOf) in between
+    let moving: string | undefined
+    gusts = $.clock.every(CYCLE_MS, () => {
+      if (picture?.includes('data-motion="1"')) moving = picture
+      else if (!picture?.startsWith('<svg data-rest="1"')) moving = undefined
+      if (!moving) return
+      const shown = nextGust(moving, ++gust)
+      moving = shown
+      picture = shown
+      $.ui.invalidate('ui.render')
+      $.clock.after(GUST_MS, () => {
+        if (picture !== shown) return
+        picture = restOf(shown)
+        $.ui.invalidate('ui.render')
+      })
+    })
     // a reload starts the module over, so the background is claimed and drawn again
     if (picture) {
       await $.theme.set(lookOf(picture))
@@ -671,7 +687,7 @@ export const register: Register = on => {
   // motion Claude sets directly on the wallpaper now showing, when asked in the conversation
   on('tool.run', { tool: `mcp__desktop-wallpaper__${TOOL}` }, async ($, e) => {
     const effects = ((e as unknown as { effects?: Effect[] }).effects ?? []).slice(0, 6)
-    const home = /^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/.exec($.plugin.root)?.[1] ?? ''
+    const home = homeDir()
     const current = await $.store.get('current')
     const entry = typeof current === 'string' ? (await listEntries($, home)).find(x => x.id === current) : undefined
     if (!entry) return { result: 'No wallpaper from the library is showing. Pick one with /wallpaper first.' }

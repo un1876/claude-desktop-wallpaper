@@ -11,14 +11,19 @@ Make and keep several wallpapers in a panel inside the app, switch between them 
 
 ![From the wallpaper list to a new moving wallpaper: choose a photo, frame it, let Claude read it, try the motion on the background, save](docs/v2-demo.gif)
 
+## What's new in 0.3
+
+- **Windows.** The panel editor now works on Windows too, with nothing extra to install. The photo conversion runs in WebAssembly inside the plugin on both systems, and gives the same picture as before.
+- **Lighter motion.** Between gusts the wallpaper is now a truly still picture, which cut the app's CPU use with a moving wallpaper from about 120% to 70% on a MacBook.
+
 ## What's new in 0.2
 
 - **A Wallpapers panel inside the app.** Your saved wallpapers are its home screen: pick one to use it, **Edit** it, or delete it with **🗑**.
-- **Make wallpapers in the panel** (macOS): choose a photo, drag the frame on a map of the whole photo, set zoom, darkening and the glass behind the chat with sliders, and see exactly how it will look.
+- **Make wallpapers in the panel** (macOS; Windows from 0.3): choose a photo, drag the frame on a map of the whole photo, set zoom, darkening and the glass behind the chat with sliders, and see exactly how it will look.
 - **Moving wallpapers.** Claude looks at your photo once and describes it; you correct that description if needed, talk with a small assistant in the panel about how it should move, and try the result on your background before saving.
 - **Easier on your computer.** Motion comes in short gusts with pauses in between instead of moving all the time.
 
-## How it works (macOS)
+## How it works
 
 ### 1. Open your wallpapers
 
@@ -28,7 +33,7 @@ Type `/wallpaper` in the Code tab. The panel opens with your saved wallpapers. P
 
 ### 2. Make a new one
 
-Press **+ New wallpaper** and choose a photo in the file dialog. The editor opens in the panel, with a name box at the top and **← Back** to leave:
+Press **+ New wallpaper** and choose a photo in the file dialog (JPEG, PNG and other common formats; on a Mac also HEIC). The editor opens in the panel, with a name box at the top and **← Back** to leave:
 
 ![A new wallpaper: drag the frame on the whole photo, zoom in, change darkening and the glass behind the chat](docs/v2-edit.gif)
 
@@ -104,17 +109,17 @@ The app draws a background from SVG alone and animates it only when it is a sing
 | `flicker` | A glow that wavers | lamps, fire, sunsets |
 | `gust` | A soft band of light sweeps over an area | fields |
 
-The app redraws the whole picture whenever anything in it changes, so the cost follows how often something changes, not how big it is. In our measurements (Chrome at retina size), a still picture used 2% CPU, the same picture moving all the time 43%, and moving in gusts (3.6 seconds every 12, eight steps a second) 15%; glinting water and stars alone 6%.
+Every effect moves only during short gusts (about 4 seconds every 12); in between, the plugin shows the picture still, without any animation in it. The app keeps redrawing a background for as long as its SVG holds an animation, even one that has finished or is paused, so the rest has to be a truly still picture. Measured in the Claude desktop app on a MacBook (Apple silicon), the app used about 32% CPU with no wallpaper, 42% with a still one, 115–122% with motion that never rests, and 70% with these gusts, dropping to 34–40% while it rests.
 
 Claude's analysis is one request in your conversation. The chat in the panel runs on a small, fast model (Claude Haiku) that works from that analysis (it cannot see the picture itself). Both count toward your session's usage.
 
 ## Limits — please read
 
 - **Lower resolution than your photo.** The editor redraws your photo as runs of coloured pixels. A still wallpaper may be two layers (250,000 characters) and comes out up to about 1920 px wide; a moving one is one layer and comes out smaller, more so for busy, detailed photos. The preview in the editor is exactly what you will get.
-- **The panel editor needs macOS.** It uses the Mac's file dialog, `sips` and JavaScriptCore (`jsc`).
+- **The panel editor runs on macOS and Windows.** It reads photos with the system's own tools: `sips` on a Mac, Windows PowerShell with System.Drawing on Windows (both come with the system). Saved wallpapers work anywhere the app draws backgrounds.
 - **Desktop app only.** The terminal and editors don't draw backgrounds.
 - **Big changes are not possible.** Motion moves small things (hair tips, a hem, flowers, light); a person can't turn their head or walk.
-- **Tested on** macOS with Claude Code 2.1.331. Theme support in the app is new and may change between versions.
+- **Tested on** macOS and Windows 11 with Claude Code 2.1.331. Theme support in the app is new and may change between versions.
 
 ## Where things are kept
 
@@ -125,7 +130,9 @@ Claude's analysis is one request in your conversation. The chat in the panel run
 | `~/.claude/wallpapers/<id>.photo.jpg` | The photo it was made from (for Edit) |
 | `~/.claude/wallpapers/.work/` | Working files while you edit |
 
-Deleting a wallpaper moves its files to the Trash, so a slip can be undone from the Finder. Everything stays on your computer; your photo is only sent to Claude when you press **Analyze the photo**.
+On Windows `~` is your user folder, so the wallpapers are in `%USERPROFILE%\.claude\wallpapers`.
+
+Deleting a wallpaper moves its files to the Trash (the Recycle Bin on Windows), so a slip can be undone. Everything stays on your computer; your photo is only sent to Claude when you press **Analyze the photo**.
 
 ## Files
 
@@ -134,9 +141,11 @@ Deleting a wallpaper moves its files to the Trash, so a slip can be undone from 
 | `hooks/register.tsx` | The plugin: commands, the Wallpapers panel, the editor, the library and the motion chat |
 | `hooks/motion.ts` | The motion kinds and their timing (gusts, a shared clock) |
 | `hooks/pictures.ts` | What the app can draw, thumbnails and the chat-glass preview |
-| `hooks/convert.ts` | Redraws a photo as runs of colour |
+| `hooks/convert.ts` | Redraws a photo as runs of colour, in WebAssembly |
+| `hooks/host.ts` | The steps that need the system: file dialog, reading and cropping photos, Trash |
 | `hooks/slider.ts`, `hooks/drag.ts` | The panel's sliders and the whole-photo map |
-| `bin/convert-runner.js` | Runs the conversion in JavaScriptCore; built from `tools/convert-runner.ts` with `deno bundle` |
+| `bin/convert.wasm` | The converter; built from `tools/convert.wasm.ts` with AssemblyScript (`npx asc tools/convert.wasm.ts -o bin/convert.wasm -O3 --runtime minimal --noAssert`) |
+| `bin/photo.ps1` | The Windows photo steps (file dialog, resize, crop, Recycle Bin) |
 | `.claude-plugin/plugin.json` | Plugin manifest |
 | `docs/` | Screenshots for this README (the sample landscape was drawn for it) |
 | `README.ko.md` | This README in Korean |

@@ -78,16 +78,23 @@ function brightRuns(runs: readonly Run[], X: number, Y: number, RW: number, RH: 
   return inside.filter(r => r.lum >= cut)
 }
 
-// wind effects (sway, petals, gust, drift) move together for GUST seconds every CYCLE seconds and rest in
-// between, stepping FPS times a second; a picture that rests is not redrawn. Ambient effects (shimmer,
-// twinkle, flicker) change on one shared TICK clock so their changes land on the same frames.
+// every effect moves for one gust of GUST seconds and then ends; the plugin draws the picture again every
+// CYCLE seconds, which starts the next gust. The app keeps redrawing a background while any animation in it
+// runs, even one holding still between keyframes (measured at about 120% CPU for a single small glow), so
+// the rest between gusts must have no animation running at all. Wind effects step FPS times a second;
+// ambient ones (shimmer, twinkle, flicker) change on one shared TICK clock so their changes land on the
+// same frames.
 const CYCLE = 12
 const GUST = 3.6
 const FPS = 8
 const TICK = 0.3
-// the gust's share of the cycle, in %
-const G = (GUST / CYCLE) * 100
-const pc = (f: number): string => `${n1(f * G)}%`
+/** How often the plugin should draw a moving picture again to start its next gust, in milliseconds. */
+export const CYCLE_MS = CYCLE * 1000
+/** How long a gust lasts with its staggered starts, in milliseconds; after it the picture can rest. */
+export const GUST_MS = (GUST + 1) * 1000
+const pc = (f: number): string => `${n1(f * 100)}%`
+// how many times an ambient beat of `period` seconds repeats within one gust
+const beats = (period: number): number => Math.max(1, Math.round(GUST / period))
 const steps = (seconds: number, perSecond: number): string => `steps(${Math.max(1, Math.round(seconds * perSecond))})`
 const onTick = (sec: number): string => n1(Math.round(sec / TICK) * TICK)
 const onFrame = (sec: number): string => n1(Math.round(sec * FPS) / FPS)
@@ -125,7 +132,7 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
     let css = `@keyframes ${id}f{0%,100%{opacity:0}25%{opacity:.9}50%{opacity:.25}75%{opacity:.7}}`
     let body = `<g class="${id}" stroke="${color}" stroke-width="1.2" stroke-linecap="round" fill="none">`
     groups.forEach((g, j) => {
-      css += `.${id}g${j}{animation:${id}f ${n1(8 * TICK)}s steps(2) ${onTick(j * TICK)}s infinite}`
+      css += `.${id}g${j}{animation:${id}f ${n1(8 * TICK)}s steps(2) ${onTick(j * TICK)}s ${beats(8 * TICK)} both}`
       body += `<path class="${id}g${j}" d="${g.join('')}"/>`
     })
     return { css, body: body + '</g>' }
@@ -146,7 +153,7 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
     let body = `<g stroke="${color}" stroke-width="1.4" stroke-linecap="round" fill="none">`
     groups.forEach((g, j) => {
       const half = (4 + j) * TICK // each group its own pace, still on the clock
-      css += `.${id}g${j}{animation:${id}t ${n1(2 * half)}s steps(${4 + j}) ${onTick(rand() * 2 * half)}s infinite}`
+      css += `.${id}g${j}{animation:${id}t ${n1(2 * half)}s steps(${4 + j}) ${onTick(rand() * half)}s ${beats(2 * half)} both}`
       body += `<path class="${id}g${j}" d="${g.join('')}"/>`
     })
     return { css, body: body + '</g>' }
@@ -155,16 +162,15 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
   if (fx.kind === 'drift') {
     // soft-edged patches of mist, clipped to the area
     const color = fx.color ?? '#e6e1ea'
-    // spans two cycles: out in one gust, back in the next
+    // out and back within one gust
     const d = n1(RW * 0.06 * amt)
-    const half = G / 2
-    let css = `@keyframes ${id}m{0%,${n1(50 + half)}%,100%{transform:translateX(-${d}px)}${n1(half)}%,50%{transform:translateX(${d}px)}}`
+    let css = `@keyframes ${id}m{0%,100%{transform:translateX(0)}50%{transform:translateX(${d}px)}}`
     let body = `<defs><clipPath id="${id}c"><rect x="${n1(X)}" y="${n1(Y)}" width="${n1(RW)}" height="${n1(RH)}"/></clipPath>` +
       `<radialGradient id="${id}r"><stop offset="0" stop-color="${color}" stop-opacity="${n1(0.22 * amt)}"/>` +
       `<stop offset=".6" stop-color="${color}" stop-opacity="${n1(0.08 * amt)}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient></defs>` +
       `<g clip-path="url(#${id}c)">`
     for (let j = 0; j < 3; j++) {
-      css += `.${id}b${j}{animation:${id}m ${2 * CYCLE}s ${steps(GUST, FPS)} ${onFrame(j * 0.25)}s infinite}`
+      css += `.${id}b${j}{animation:${id}m ${GUST}s ${steps(GUST, FPS)} ${onFrame(j * 0.25)}s both}`
       body += `<ellipse class="${id}b${j}" cx="${n1(X + RW * (0.2 + rand() * 0.6))}" cy="${n1(Y + RH * (0.3 + rand() * 0.4))}" ` +
         `rx="${n1(RW * (0.25 + rand() * 0.15))}" ry="${n1(RH * (0.35 + rand() * 0.2))}" fill="url(#${id}r)"/>`
     }
@@ -185,11 +191,11 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
       const spin = Math.round(360 + rand() * 540) * (k % 2 ? -1 : 1)
       css += `@keyframes ${id}k${k}{0%{transform:translate(0,0) rotate(0deg);opacity:0}${pc(0.08)}{opacity:.95}` +
         `${pc(0.5)}{transform:translate(${n1(dx / 2)}px,${n1(dy / 2 + lift)}px) rotate(${Math.round(spin / 2)}deg)}` +
-        `${pc(0.92)}{opacity:.9}${pc(1)},100%{transform:translate(${n1(dx)}px,${n1(dy)}px) rotate(${spin}deg);opacity:0}}`
+        `${pc(0.92)}{opacity:.9}100%{transform:translate(${n1(dx)}px,${n1(dy)}px) rotate(${spin}deg);opacity:0}}`
     }
     let body = `<g class="${id}" fill="${color}" stroke="#b9b2a4" stroke-width="${n1(size * 0.18)}">`
     for (let i = 0; i < count; i++) {
-      body += `<ellipse style="animation:${id}k${i % 5} ${CYCLE}s ${steps(GUST / 2, FPS)} ${onFrame(rand() * 0.8)}s infinite" ` +
+      body += `<ellipse style="animation:${id}k${i % 5} ${GUST}s ${steps(GUST / 2, FPS)} ${onFrame(rand() * 0.8)}s both" ` +
         `cx="${n1(X + RW * (0.55 + rand() * 0.45))}" cy="${n1(Y + rand() * RH * 0.8)}" rx="${n1(size * (1 + rand() * 0.6))}" ry="${n1(size * 0.5)}"/>`
     }
     return { css, body: body + '</g>' }
@@ -199,8 +205,8 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
     // a soft band of light crosses the area once per gust, right to left
     const color = fx.color ?? '#ffffff'
     const band = RW * 0.35
-    const css = `@keyframes ${id}g{0%{transform:translateX(${n1(RW)}px)}${pc(1)},100%{transform:translateX(${n1(-band)}px)}}` +
-      `.${id}{animation:${id}g ${CYCLE}s ${steps(GUST, FPS)} infinite}`
+    const css = `@keyframes ${id}g{0%{transform:translateX(${n1(RW)}px)}100%{transform:translateX(${n1(-band)}px)}}` +
+      `.${id}{animation:${id}g ${GUST}s ${steps(GUST, FPS)} both}`
     const body = `<defs><clipPath id="${id}c"><rect x="${n1(X)}" y="${n1(Y)}" width="${n1(RW)}" height="${n1(RH)}"/></clipPath>` +
       `<linearGradient id="${id}l"><stop offset="0" stop-color="${color}" stop-opacity="0"/><stop offset=".5" stop-color="${color}" stop-opacity="${n1(0.16 * amt)}"/>` +
       `<stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>` +
@@ -213,7 +219,7 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
     const color = fx.color ?? '#ffcf8a'
     const top = n1(0.22 * amt)
     const css = `@keyframes ${id}k{0%,100%{opacity:.05}16.7%{opacity:${top}}33.3%{opacity:.08}50%{opacity:${n1(0.14 * amt)}}66.7%{opacity:.04}83.3%{opacity:${top}}}` +
-      `.${id}{animation:${id}k ${n1(12 * TICK)}s steps(2) infinite}`
+      `.${id}{animation:${id}k ${n1(12 * TICK)}s steps(2) ${beats(12 * TICK)} both}`
     const body = `<defs><radialGradient id="${id}r"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient></defs>` +
       `<ellipse class="${id}" cx="${n1(X + RW / 2)}" cy="${n1(Y + RH / 2)}" rx="${n1(RW / 2)}" ry="${n1(RH / 2)}" fill="url(#${id}r)"/>`
     return { css, body }
@@ -303,8 +309,8 @@ function swayParts(fx: Effect, k: number, W: number, H: number, paths: ColourRun
   const sign = fx.pivot === 'top' ? -1 : 1
   const lean = (Math.atan((4 * amt) / Math.max(8, RH)) * 180) / Math.PI
   const origin = fx.pivot === 'top' ? '50% 0%' : '50% 100%'
-  let css = `@keyframes ${id}s{0%,${pc(1)},100%{transform:skewX(0deg)}${pc(0.35)}{transform:skewX(${n1(sign * lean)}deg)}${pc(0.7)}{transform:skewX(${n1(-sign * lean * 0.3)}deg)}}` +
-    `.${id}>g{transform-box:fill-box;transform-origin:${origin};animation:${id}s ${CYCLE}s ${steps(GUST * 0.35, FPS)} infinite}`
+  let css = `@keyframes ${id}s{0%,100%{transform:skewX(0deg)}${pc(0.35)}{transform:skewX(${n1(sign * lean)}deg)}${pc(0.7)}{transform:skewX(${n1(-sign * lean * 0.3)}deg)}}` +
+    `.${id}>g{transform-box:fill-box;transform-origin:${origin};animation:${id}s ${GUST}s ${steps(GUST, FPS)} both}`
   let body = `<g class="${id}"${filter} fill="none" stroke-width="1.2" transform="translate(0 .5)">`
   bands.forEach((m, b) => {
     if (m.size === 0) return
@@ -315,6 +321,40 @@ function swayParts(fx: Effect, k: number, W: number, H: number, paths: ColourRun
     body += '</g>'
   })
   return { css, body: body + '</g>' }
+}
+
+/**
+ * Marks a moving picture with the next gust's number, so that drawing it again starts every animation in it
+ * over. The app keeps a picture it has drawn while its text is the same.
+ *
+ * @param svg - A picture from {@link withMotion}.
+ * @param n - The gust's number; only its parity matters.
+ */
+export function nextGust(svg: string, n: number): string {
+  const mark = ` data-gust="${n % 2}"`
+  return /^<svg data-gust="\d"/.test(svg) ? svg.replace(/^<svg data-gust="\d"/, '<svg' + mark) : svg.replace(/^<svg/, '<svg' + mark)
+}
+
+// every effect looks the same at the start and the end of its gust, so the rest between gusts can be drawn
+// as a still picture: the app redraws a background all the time while its SVG holds any animation, even
+// one that has ended or is paused (measured at about 110% CPU against 42% for the still picture)
+
+/**
+ * The look of a moving picture between gusts, as a still picture with no animation in it.
+ *
+ * Shapes that are hidden or match the picture at the end of a gust are left out; mist (`drift`) stays,
+ * because it shows while it rests.
+ *
+ * @param svg - A picture from {@link withMotion} or {@link nextGust}.
+ */
+export function restOf(svg: string): string {
+  const start = svg.indexOf('<g data-motion="1">')
+  const style = svg.lastIndexOf('<style>', start)
+  if (start < 0 || style < 0) return svg
+  const end = svg.lastIndexOf('</svg>')
+  const overlay = svg.slice(start + '<g data-motion="1">'.length, svg.lastIndexOf('</g>', end))
+  const kept = overlay.split('<!--/fx-->').filter(part => part.startsWith('<g data-fx="drift">')).join('')
+  return svg.slice(0, style).replace(/^<svg/, '<svg data-rest="1"') + `<g>${kept}</g>` + svg.slice(end)
 }
 
 /**
@@ -341,7 +381,7 @@ export function withMotion(base: string, effects: readonly Effect[]): string {
       for (const { fx, k } of sways) {
         const p = swayParts(fx, k, W, H, parsed.paths, filter)
         css += p.css
-        body += p.body
+        body += `<g data-fx="sway">${p.body}</g><!--/fx-->`
       }
       picture = parsed.pre + parsed.paths.filter(p => p.runs.length > 0).map(p => `<path stroke="#${p.hex}" d="${encodeRuns(p.runs)}"/>`).join('') + parsed.post
     }
@@ -350,7 +390,8 @@ export function withMotion(base: string, effects: readonly Effect[]): string {
     if (fx.kind === 'sway') return
     const p = effectParts(fx, k, W, H, runs)
     css += p.css
-    body += p.body
+    // each effect is marked so restOf can keep the ones that show between gusts
+    body += `<g data-fx="${fx.kind}">${p.body}</g><!--/fx-->`
   })
   css += '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
   const overlay = `<style>${css}</style><g data-motion="1">${body}</g>`

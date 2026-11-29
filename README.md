@@ -9,6 +9,8 @@ Make and keep several wallpapers in a panel inside the app, switch between them 
 
 ![The Claude desktop app with a wallpaper behind the conversation, seen through the frosted glass of the chat](docs/v2-app.png)
 
+![From the wallpaper list to a new moving wallpaper: choose a photo, frame it, let Claude read it, try the motion on the background, save](docs/v2-demo.gif)
+
 ## What's new in 0.2
 
 - **A Wallpapers panel inside the app.** Your saved wallpapers are its home screen: pick one to use it, **Edit** it, or delete it with **🗑**.
@@ -28,7 +30,7 @@ Type `/wallpaper` in the Code tab. The panel opens with your saved wallpapers. P
 
 Press **+ New wallpaper** and choose a photo in the file dialog. The editor opens in the panel, with a name box at the top and **← Back** to leave:
 
-![A new wallpaper: name, the whole photo with the frame, how it will look](docs/v2-new.png)
+![A new wallpaper: drag the frame on the whole photo, zoom in, change darkening and the glass behind the chat](docs/v2-edit.gif)
 
 - **Whole photo:** drag the bright box to choose the part you want, or click somewhere to move it there.
 - **How it will look:** exactly what the app will draw, with the glass behind the chat and sample lines of text.
@@ -43,17 +45,19 @@ Drag the sliders and the preview follows; the glass behind the chat in the previ
 
 Turn **Motion** on and press **Analyze the photo**. Claude looks at the part you framed and writes what is in it, one line per part ("Her hair tips fall to the right of her face."). Fix anything it got wrong or add what it missed, then press **Update**.
 
-![Claude's reading of the photo, editable, and a suggestion filled in from it](docs/v2-reading.png)
+![Analyze the photo: Claude reads it, the reading is editable, a suggestion is filled in, and the assistant answers with a plan](docs/v2-analyze.gif)
 
 A suggested request is filled in from that description. Send it as it is or change it. The assistant answers with a plan; press **Try it on the background** to see it behind your conversation before anything is saved, and tell it what to change until you like it.
 
-![Motion: Claude's reading of the photo, the chat, Try it on the background](docs/v2-motion.png)
+![Try it on the background, then ask for a change: the motion is tried behind the conversation before anything is saved](docs/v2-try.gif)
 
 ### 4. Save
 
 Press **Save and use** (or, when editing, **Save changes and use** or **Save as a new wallpaper**).
 
 ![Save changes and use, Save as a new wallpaper, Cancel](docs/v2-save.png)
+
+![Saved: the new wallpaper joins the list and stays behind the conversation](docs/v2-finish.gif)
 
 **← Back** or **Cancel** leaves without saving and puts your background back as it was.
 

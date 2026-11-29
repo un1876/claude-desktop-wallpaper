@@ -16,8 +16,6 @@ Make and keep several wallpapers in a panel inside the app, switch between them 
 - **Moving wallpapers.** Claude looks at your photo once and describes it; you correct that description if needed, talk with a small assistant in the panel about how it should move, and try the result on your background before saving.
 - **Easier on your computer.** Motion comes in short gusts with pauses in between instead of moving all the time.
 
-The browser editor from 0.1 is still there for Windows and Linux (`/wallpaper-edit`).
-
 ## How it works (macOS)
 
 ### 1. Open your wallpapers
@@ -28,12 +26,16 @@ Type `/wallpaper` in the Code tab. The panel opens with your saved wallpapers. P
 
 ### 2. Make a new one
 
-Press **+ New wallpaper** and choose a photo in the file dialog. The editor opens in the panel:
+Press **+ New wallpaper** and choose a photo in the file dialog. The editor opens in the panel, with a name box at the top and **← Back** to leave:
+
+![A new wallpaper: name, the whole photo with the frame, how it will look](docs/v2-new.png)
 
 - **Whole photo:** drag the bright box to choose the part you want, or click somewhere to move it there.
 - **How it will look:** exactly what the app will draw, with the glass behind the chat and sample lines of text.
 - **Sliders:** Zoom, Darken (so text stays readable), Blur behind the chat, Shade behind the chat.
 - **Name**, **Aspect ratio** and **Center**.
+
+Drag the sliders and the preview follows; the glass behind the chat in the preview changes with the two lower sliders.
 
 ![The editor: whole-photo map, preview with the chat glass, sliders](docs/v2-editor.png)
 
@@ -41,21 +43,21 @@ Press **+ New wallpaper** and choose a photo in the file dialog. The editor open
 
 Turn **Motion** on and press **Analyze the photo**. Claude looks at the part you framed and writes what is in it, one line per part ("Her hair tips fall to the right of her face."). Fix anything it got wrong or add what it missed, then press **Update**.
 
+![Claude's reading of the photo, editable, and a suggestion filled in from it](docs/v2-reading.png)
+
 A suggested request is filled in from that description. Send it as it is or change it. The assistant answers with a plan; press **Try it on the background** to see it behind your conversation before anything is saved, and tell it what to change until you like it.
 
 ![Motion: Claude's reading of the photo, the chat, Try it on the background](docs/v2-motion.png)
 
 ### 4. Save
 
-Press **Save and use** (or, when editing, **Save changes and use** or **Save as a new wallpaper**). **← Back** or **Cancel** leaves without saving and puts your background back as it was.
+Press **Save and use** (or, when editing, **Save changes and use** or **Save as a new wallpaper**).
+
+![Save changes and use, Save as a new wallpaper, Cancel](docs/v2-save.png)
+
+**← Back** or **Cancel** leaves without saving and puts your background back as it was.
 
 Every wallpaper keeps its photo and settings, so **Edit** opens it again exactly as you left it.
-
-## Browser editor (any system)
-
-`/wallpaper-edit` opens the editor from 0.1 in your browser. Upload a photo, frame it and press **Save background**; the plugin picks the file up from your Downloads folder within a few seconds, adds it to your wallpapers and puts it on the background, then deletes the download.
-
-![The browser editor](docs/step2-upload.png)
 
 ## Install
 
@@ -80,7 +82,6 @@ Open a new session in the desktop app's Code tab afterwards. If a command isn't 
 | Command | What it does |
 | --- | --- |
 | `/wallpaper` | Opens the Wallpapers panel: pick, make, edit or delete wallpapers |
-| `/wallpaper-edit` | Opens the browser editor (any system) |
 | `/wallpaper-off` | Takes the wallpaper off (your saved wallpapers are kept) |
 
 The wallpaper you chose comes back in new sessions until you take it off.
@@ -106,7 +107,7 @@ Claude's analysis is one request in your conversation. The chat in the panel run
 ## Limits — please read
 
 - **Lower resolution than your photo.** The editor redraws your photo as runs of coloured pixels. A still wallpaper may be two layers (250,000 characters) and comes out up to about 1920 px wide; a moving one is one layer and comes out smaller, more so for busy, detailed photos. The preview in the editor is exactly what you will get.
-- **The panel editor needs macOS.** It uses the Mac's file dialog, `sips` and JavaScriptCore (`jsc`). On Windows and Linux, use `/wallpaper-edit`.
+- **The panel editor needs macOS.** It uses the Mac's file dialog, `sips` and JavaScriptCore (`jsc`).
 - **Desktop app only.** The terminal and editors don't draw backgrounds.
 - **Big changes are not possible.** Motion moves small things (hair tips, a hem, flowers, light); a person can't turn their head or walk.
 - **Tested on** macOS with Claude Code 2.1.331. Theme support in the app is new and may change between versions.
@@ -127,10 +128,9 @@ Deleting a wallpaper moves its files to the Trash, so a slip can be undone from 
 | Path | What it is |
 | --- | --- |
 | `hooks/register.tsx` | The plugin: commands, the Wallpapers panel, the library, motion, Downloads watching |
-| `hooks/convert.ts` | Redraws a photo as runs of colour (the same steps as the browser editor) |
+| `hooks/convert.ts` | Redraws a photo as runs of colour |
 | `hooks/slider.ts`, `hooks/drag.ts` | The panel's sliders and the whole-photo map |
 | `bin/convert-runner.js` | Runs the conversion in JavaScriptCore; built from `tools/convert-runner.ts` with `deno bundle` |
-| `editor/index.html` | The browser editor |
 | `.claude-plugin/plugin.json` | Plugin manifest |
 | `docs/` | Screenshots for this README (the sample landscape was drawn for it) |
 | `README.ko.md` | This README in Korean |

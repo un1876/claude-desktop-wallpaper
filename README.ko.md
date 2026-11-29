@@ -16,8 +16,6 @@
 - **움직이는 배경.** Claude가 사진을 한 번 보고 무엇이 어디 있는지 적어 줍니다. 틀린 곳은 고치고, 패널 안의 작은 도우미와 어떻게 움직일지 이야기한 뒤, 저장하기 전에 실제 배경에 띄워 볼 수 있습니다.
 - **컴퓨터 부담 줄임.** 계속 움직이지 않고, 짧은 바람이 불 때만 움직였다가 쉽니다.
 
-0.1의 브라우저 편집기도 Windows·Linux용으로 그대로 있습니다 (`/wallpaper-edit`).
-
 ## 사용 방법 (macOS)
 
 ### 1. 배경 목록 열기
@@ -28,12 +26,16 @@ Code 탭에서 `/wallpaper`를 입력합니다. 저장한 배경 목록이 패�
 
 ### 2. 새 배경 만들기
 
-**+ New wallpaper**를 누르고 파일 선택 창에서 사진을 고릅니다. 패널에 편집 화면이 열립니다.
+**+ New wallpaper**를 누르고 파일 선택 창에서 사진을 고릅니다. 패널에 편집 화면이 열립니다. 맨 위에 이름 칸이 있고, **← Back**으로 나갈 수 있습니다.
+
+![새 배경: 이름, 사진 전체와 상자, 보일 모습](docs/v2-new.png)
 
 - **Whole photo (사진 전체):** 밝은 상자를 끌어 원하는 부분을 고르거나, 다른 곳을 눌러 상자를 옮깁니다.
 - **How it will look (보일 모습):** 앱이 실제로 그릴 모습입니다. 채팅 뒤 유리와 예시 글줄이 함께 보입니다.
 - **막대:** 확대, 어둡게(글자가 잘 보이게), 채팅 뒤 흐림, 채팅 뒤 어둡기.
 - **Name(이름)**, **Aspect ratio(화면 비율)**, **Center(가운데로)**.
+
+막대를 끌면 미리보기가 따라 바뀝니다. 아래 두 막대를 바꾸면 미리보기 속 채팅 뒤 유리도 바뀝니다.
 
 ![편집 화면: 사진 전체 지도, 채팅 유리가 보이는 미리보기, 막대](docs/v2-editor.png)
 
@@ -41,21 +43,21 @@ Code 탭에서 `/wallpaper`를 입력합니다. 저장한 배경 목록이 패�
 
 **Motion**을 켜고 **Analyze the photo**를 누릅니다. Claude가 고른 부분을 보고 무엇이 있는지 한 줄씩 적습니다 ("Her hair tips fall to the right of her face." 처럼). 틀린 곳은 고치고 빠진 것은 더한 뒤 **Update**를 누릅니다.
 
+![고칠 수 있는 Claude의 사진 설명과, 그걸로 채워진 추천 요청](docs/v2-reading.png)
+
 그 내용을 바탕으로 추천 요청이 입력칸에 채워집니다. 그대로 보내거나 고쳐서 보냅니다. 도우미가 계획을 답하면 **Try it on the background**를 눌러 저장하기 전에 대화 뒤에 띄워 보고, 마음에 들 때까지 바꿀 점을 이야기합니다.
 
 ![움직임: Claude가 읽은 사진 설명, 채팅, 배경에 띄워 보기](docs/v2-motion.png)
 
 ### 4. 저장
 
-**Save and use**를 누릅니다 (고칠 때는 **Save changes and use** 또는 **Save as a new wallpaper**). **← Back**이나 **Cancel**을 누르면 저장하지 않고 나가며, 배경도 원래대로 돌아갑니다.
+**Save and use**를 누릅니다 (고칠 때는 **Save changes and use** 또는 **Save as a new wallpaper**).
+
+![변경 저장, 새 배경으로 저장, 취소 버튼](docs/v2-save.png)
+
+**← Back**이나 **Cancel**을 누르면 저장하지 않고 나가며, 배경도 원래대로 돌아갑니다.
 
 배경마다 원래 사진과 설정을 함께 보관하므로, **Edit**를 누르면 마지막 상태 그대로 다시 열립니다.
-
-## 브라우저 편집기 (모든 운영체제)
-
-`/wallpaper-edit`는 0.1의 편집기를 브라우저로 엽니다. 사진을 올리고 구도를 맞춘 뒤 **Save background**를 누르면, 플러그인이 몇 초 안에 다운로드 폴더에서 파일을 가져와 배경 목록에 넣고 배경으로 깔며, 내려받은 파일은 지웁니다.
-
-![브라우저 편집기](docs/step2-upload.png)
 
 ## 설치
 
@@ -80,7 +82,6 @@ claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wall
 | 명령 | 하는 일 |
 | --- | --- |
 | `/wallpaper` | 배경 패널 열기: 고르기, 만들기, 고치기, 지우기 |
-| `/wallpaper-edit` | 브라우저 편집기 열기 (모든 운영체제) |
 | `/wallpaper-off` | 배경 끄기 (저장한 배경은 그대로) |
 
 고른 배경은 끄기 전까지 새 세션에서도 다시 나옵니다.
@@ -106,7 +107,7 @@ Claude의 사진 분석은 대화에서 한 번의 요청입니다. 패널 채�
 ## 한계 — 꼭 읽어 주세요
 
 - **원본 사진보다 해상도가 낮습니다.** 편집기는 사진을 색 픽셀 줄로 다시 그립니다. 멈춘 배경은 2층(250,000자)까지, 가로 약 1920px까지 나오고, 움직이는 배경은 1층이라 더 작아집니다. 복잡한 사진일수록 더 작아집니다. 편집기 미리보기가 실제 모습 그대로입니다.
-- **패널 편집기는 macOS 전용입니다.** Mac의 파일 선택 창, `sips`, JavaScriptCore(`jsc`)를 씁니다. Windows·Linux에서는 `/wallpaper-edit`를 쓰세요.
+- **패널 편집기는 macOS 전용입니다.** Mac의 파일 선택 창, `sips`, JavaScriptCore(`jsc`)를 씁니다.
 - **데스크톱 앱에서만 보입니다.** 터미널과 에디터에서는 배경이 그려지지 않습니다.
 - **큰 동작은 안 됩니다.** 머리카락 끝, 치맛자락, 꽃, 빛처럼 작은 것만 움직입니다. 사람이 고개를 돌리거나 걷지는 못합니다.
 - **시험 환경:** macOS, Claude Code 2.1.331. 앱의 테마 기능은 새로 생긴 것이라 버전에 따라 바뀔 수 있습니다.
@@ -127,10 +128,9 @@ Claude의 사진 분석은 대화에서 한 번의 요청입니다. 패널 채�
 | 경로 | 설명 |
 | --- | --- |
 | `hooks/register.tsx` | 플러그인: 명령, 배경 패널, 배경 목록, 움직임, 다운로드 감시 |
-| `hooks/convert.ts` | 사진을 색 줄로 다시 그림 (브라우저 편집기와 같은 과정) |
+| `hooks/convert.ts` | 사진을 색 줄로 다시 그림 |
 | `hooks/slider.ts`, `hooks/drag.ts` | 패널의 막대와 사진 전체 지도 |
 | `bin/convert-runner.js` | JavaScriptCore에서 변환을 실행. `tools/convert-runner.ts`를 `deno bundle`로 만든 것 |
-| `editor/index.html` | 브라우저 편집기 |
 | `.claude-plugin/plugin.json` | 플러그인 매니페스트 |
 | `docs/` | 이 README의 스크린샷 (예시 풍경은 README용으로 그린 것) |
 | `README.ko.md` | 이 한국어 README |

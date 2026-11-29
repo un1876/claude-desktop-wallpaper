@@ -7,6 +7,14 @@
 <meta name="description" content="Claude desktop wallpaper plugin: put your own photo, still or moving, behind the conversation in the Claude desktop app. Free and open source, for macOS and Windows. Unofficial fan project.">
 <meta name="keywords" content="Claude wallpaper, Claude desktop wallpaper, Claude background, Claude Code wallpaper, Claude desktop app theme, animated wallpaper, Claude Code plugin">
 <link rel="canonical" href="https://un1876.github.io/claude-desktop-wallpaper/">
+<link rel="alternate" hreflang="en" href="https://un1876.github.io/claude-desktop-wallpaper/">
+<link rel="alternate" hreflang="ko" href="https://un1876.github.io/claude-desktop-wallpaper/ko/">
+<link rel="alternate" hreflang="x-default" href="https://un1876.github.io/claude-desktop-wallpaper/">
+<script>
+// a Korean browser opens the Korean page, unless the reader chose English from it
+try { const s = sessionStorage; if (/[?&]lang=en\b/.test(location.search)) s.setItem("lang", "en");
+  else if (!s.getItem("lang") && /^ko\b/i.test(navigator.language || "")) location.replace("ko/"); } catch (e) {}
+</script>
 <meta name="robots" content="index, follow">
 <meta name="google-site-verification" content="k4NLOfwMbX76LPTCbjazbtPEXudRodJ5iscgx5a0IYI">
 <meta property="og:type" content="website">
@@ -91,7 +99,7 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
     <div class="cta">
       <a class="btn primary" href="https://github.com/un1876/claude-desktop-wallpaper#install">Install</a>
       <a class="btn" href="https://github.com/un1876/claude-desktop-wallpaper">View on GitHub</a>
-      <a class="btn" href="#ko">한국어</a>
+      <a class="btn" href="ko/" hreflang="ko" lang="ko">한국어</a>
     </div>
   </header>
 
@@ -148,14 +156,9 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
 
   <div class="note">Claude Desktop Wallpaper is an unofficial fan project. It is not made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic.</div>
 
-  <section id="ko" lang="ko">
-    <h2>한국어 요약</h2>
-    <p><strong>Claude 데스크톱 앱 배경화면</strong> 플러그인입니다. Claude 데스크톱 앱(Code 탭)의 대화 뒤에 내 사진을 배경으로 깔 수 있고, 멈춘 배경도 움직이는 배경도 됩니다. 앱 안의 패널(<code>/wallpaper</code>)에서 배경을 여러 개 만들어 두고 한 번에 바꾸며, 사진을 어떻게 움직일지는 Claude와 상의해서 정합니다. macOS와 Windows에서 따로 설치할 것 없이 동작합니다.</p>
-    <p>자세한 사용법은 <a href="https://github.com/un1876/claude-desktop-wallpaper/blob/main/README.ko.md">한국어 README</a>에 있습니다. 비공식 팬 프로젝트이며 Anthropic이 만들거나 보증한 것이 아닙니다.</p>
-  </section>
 
   <footer>
-    <p>MIT License · <a href="https://github.com/un1876/claude-desktop-wallpaper">github.com/un1876/claude-desktop-wallpaper</a></p>
+    <p>MIT License · <a href="https://github.com/un1876/claude-desktop-wallpaper">github.com/un1876/claude-desktop-wallpaper</a> · <a href="ko/" hreflang="ko" lang="ko">한국어</a></p>
   </footer>
 </div>
 </body>

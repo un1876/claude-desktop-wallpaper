@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://un1876.github.io/claude-desktop-wallpaper/</loc><lastmod>2026-11-30</lastmod></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://un1876.github.io/claude-desktop-wallpaper/</loc><lastmod>2026-11-30</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://un1876.github.io/claude-desktop-wallpaper/"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://un1876.github.io/claude-desktop-wallpaper/ko/"/>
+  </url>
+  <url>
+    <loc>https://un1876.github.io/claude-desktop-wallpaper/ko/</loc><lastmod>2026-11-30</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://un1876.github.io/claude-desktop-wallpaper/"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://un1876.github.io/claude-desktop-wallpaper/ko/"/>
+  </url>
 </urlset>

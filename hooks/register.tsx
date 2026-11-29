@@ -576,6 +576,9 @@ const CHAT_SYSTEM = [
   'sway (moves the real parts of the picture in the wind: flowers, grass, hair, a hem; tone light/dark/any picks which',
   'colours in the region move; pivot bottom for things held at the bottom like flowers, top for hair or a hem).',
   'Strength: subtle, normal or strong. At most 6 effects; they move together in short gusts to spare the computer.',
+  'Motion only moves or lights what is already in the picture: it cannot add anything new (an animal, a person, an',
+  'object, text). When asked to add something, say plainly that it cannot be added, give no JSON block for it, and',
+  'suggest moving a part that is already there instead.',
   'Reply briefly in the language the person writes in. When the person asks for a change, or agrees to a suggestion,',
   'end your reply with the complete new list of effects as JSON in a fenced block: ```json {"effects":[{"kind":"sway",',
   '"region":{"x":0,"y":0,"w":1,"h":1},"tone":"dark","pivot":"top","strength":"normal","color":"#ffffff"}]}``` (color',
@@ -733,8 +736,12 @@ async function saveEntry($: Api, home: string, entry: Entry, svg?: string): Prom
 // and each cell's most common colour drawn as one rect per row run.
 const thumbs = new Map<string, string>()
 function thumbnail(svg: string, cols = 64): string {
-  const { W, H } = sizeOf(svg)
-  const rows = Math.max(1, Math.round((cols * H) / W))
+  const { W: VW, H: VH } = sizeOf(svg)
+  const rows = Math.max(1, Math.round((cols * VH) / VW))
+  // A picture drawn small and scaled up (transform="scale(k)" around its runs,
+  // as the pool picture is) has its runs in smaller units: map them by those.
+  const k = Number(/<g transform="scale\(([\d.]+)\)"/.exec(svg.slice(0, svg.indexOf('<path')))?.[1] ?? 1) || 1
+  const W = VW / k, H = VH / k
   const ground = /<rect width="\d+" height="\d+" fill="#([0-9a-f]{6})"/.exec(svg)?.[1] ?? '000000'
   const parsed = parsePaths(svg)
   const votes: Map<string, number>[] = Array.from({ length: cols * rows }, () => new Map())

@@ -54,6 +54,7 @@ type Wasm = {
   resultColours(): number
   resultLayers(): number
   overview(width: number): number
+  budget(layer: number, total: number): void
 }
 
 let compiled: Promise<WebAssembly.Module> | undefined
@@ -98,14 +99,17 @@ export type ConvertInfo = { panX: number; panY: number; srcW: number; srcH: numb
  * @param moving - Whether the wallpaper will carry motion. The app animates a background only when it is a
  *   single SVG, so a moving picture is one layer of at most 118,000 characters, leaving about 13,000 of the
  *   app's 131,072 for its motion; a still one may use two layers (250,000 of the app's 262,144).
+ * @param room - Smaller budgets, in characters, for each layer and the whole picture, leaving room for
+ *   stickers; left out, the usual ones above.
  * @returns The picture, or `undefined` if even the narrowest width does not fit at 16 colours, and the pan
  *   clamped so the frame stays inside the photo.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function convertPhoto($: any, bmp: string, f: Frame, moving: boolean): Promise<{ result?: Converted; info: ConvertInfo }> {
+export async function convertPhoto($: any, bmp: string, f: Frame, moving: boolean, room?: { layer: number; total: number }): Promise<{ result?: Converted; info: ConvertInfo }> {
   const t0 = Date.now()
   const x = await open($, bmp)
   if (typeof x === 'string') return { info: { panX: f.panX, panY: f.panY, srcW: 0, srcH: 0, ms: 0, error: x } }
+  if (room) x.budget(room.layer, room.total)
   const n = x.convert(f.aspect, f.zoom, f.panX, f.panY, f.dim, moving ? 1 : 0)
   const info = { panX: x.panX(), panY: x.panY(), srcW: x.width(), srcH: x.height(), ms: Date.now() - t0 }
   if (n === 0) return { info }
@@ -126,3 +130,4 @@ export async function overviewOf($: any, bmp: string, width = 160): Promise<stri
   if (typeof x === 'string') return undefined
   return svgAt(x, x.overview(width))
 }
+

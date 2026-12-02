@@ -1,8 +1,9 @@
 import type { Register, ThemeSetArgs } from 'claude-code'
 import { convertPhoto, cropOf, overviewOf, type Converted, type Frame } from './convert'
 import { canMakeWallpapers, copyFile, cropToPng, ensureFolder, homeDir, hostInit, pickPhoto, preparePhoto, trash } from './host'
-import { CYCLE_MS, GUST_MS, nextGust, restOf, withMotion, type Effect, type Region } from './motion'
+import { CYCLE_MS, GUST_MS, nextGust, restOf, sizeOf, withMotion, type Effect, type Region } from './motion'
 import { layersOf, MAX_CHARS, problemWith, thumbnail, thumbs, withGlass } from './pictures'
+import { artOf, dress, fromTemplate, labelOf, readDesign, roomFor, STYLES, stickerGroup, TEMPLATE_RULES, type Design, type Sticker } from './stickers'
 
 // Your own photo behind the conversation in the Claude desktop app, still or moving.
 //
@@ -17,10 +18,19 @@ import { layersOf, MAX_CHARS, problemWith, thumbnail, thumbs, withGlass } from '
 // one layer (see pictures.ts for the limits and motion.ts for why motion comes in gusts).
 
 const SCENE = 'wallpaper'
+// how many times taller than wide a cell of the desktop's panel is (its code font's line height over its
+// advance); found from where a placed sticker landed against the pointer: 2 put it above the pointer and
+// 2.5 below it
+const CELL_TALL = 2.25
 const TOOL = 'wallpaper_motion'
 
 let picture: string | undefined
 let gusts: { cancel: () => void } | undefined
+// the full moving picture whose gusts are being played; `picture` holds it during a gust and its still rest
+// (restOf) in between
+let movingFull: string | undefined
+// the share of the context window used, as the live context sticker shows it
+let liveUsed = 0
 
 const ASK = (frame: string): string =>
   `[desktop-wallpaper] A wallpaper in the Wallpapers panel has motion on. Look at the picture ${frame} (the framed wallpaper) and call the wallpaper_analysis tool ` +
@@ -77,13 +87,168 @@ type Edit = {
   /** The request filled into the chat box from the analysis. */
   draft?: string
   drafting?: boolean
+  /** Stickers on the wallpaper, the one being placed, and a count bumped when they change. */
+  stickers?: Sticker[]
+  picked?: string
+  stickerRev?: number
+  /** Characters the last conversion left for stickers. */
+  stickerRoom?: number
+  /** The chat that designs a sticker with Claude, the design it wrote last, and the text in its box. */
+  designChat?: Line[]
+  designDraft?: { w: number; h: number; template: string }
+  designThinking?: boolean
+  designInput?: string
 }
 let edit: Edit | undefined
+
+// ---- context stickers (stickers.ts) ----
+
+// the stickers the person designed with Claude, kept in ~/.claude/wallpapers/stickers as <id>.json
+const designs = new Map<string, Design>()
+const designDir = (home: string): string => `${libDir(home)}/stickers`
+
+async function loadDesigns($: Api, home: string): Promise<void> {
+  designs.clear()
+  let names: string[] = []
+  try { names = (await $.fs.list(designDir(home))).map((f: { name: string }) => f.name).filter((n: string) => n.endsWith('.json')) } catch { return }
+  for (const n of names.sort()) {
+    try {
+      const d = JSON.parse(await $.fs.read(`${designDir(home)}/${n}`)) as Design
+      if (d.id && d.template) designs.set(d.id, d)
+    } catch {
+      // a broken design is left out
+    }
+  }
+}
+
+// a picture with its stickers on it, showing the context as it is now, as the app will draw it
+function dressed(svg: string, stickers?: readonly Sticker[]): string {
+  if (!stickers?.some(s => s.on)) return svg
+  const { W, H } = sizeOf(svg)
+  return dress(svg, stickerGroup(stickers, liveUsed, W, H, designs))
+}
+
+const DESIGN_SYSTEM = [
+  'You design small stickers for a wallpaper in the Claude desktop app. Each sticker is a live gauge of how much of the',
+  'conversation\'s context window is used. You talk with the person about the look they want and write the design.',
+  TEMPLATE_RULES,
+  'Reply briefly in the language the person writes in: one or two sentences on what you made or changed. End every reply',
+  'with the complete design in a fenced block: ```svg <svg viewBox="0 0 W H">...</svg>```.',
+].join(' ')
+
+// one turn of the design chat; the reply's ```svg block becomes the draft shown in the editor
+async function designSend($: Api, e: Edit, text: string): Promise<void> {
+  const log = (e.designChat ??= [])
+  log.push({ who: 'you', text })
+  e.designThinking = true
+  $.ui.invalidate('ui.render')
+  const now = e.designDraft ? `The design so far:\n<svg viewBox="0 0 ${e.designDraft.w} ${e.designDraft.h}">${e.designDraft.template}</svg>` : 'No design yet.'
+  const talk = log.slice(-10).map(l => `${l.who === 'you' ? 'Person' : 'You'}: ${l.text}`).join('\n')
+  let reply: string
+  try {
+    const r = (await $.model.complete({ model: 'sonnet', system: DESIGN_SYSTEM, prompt: `${now}\n\nConversation:\n${talk}\n\nYou:`, maxTokens: 4000, timeoutMs: 120000 })) as unknown as { isAnswered?: boolean; text?: string; reason?: string }
+    reply = r.isAnswered && r.text ? r.text : `(No answer: ${r.reason ?? 'unknown'})`
+  } catch (err) {
+    reply = `(No answer: ${err instanceof Error ? err.message : String(err)})`
+  }
+  const block = /```(?:svg|xml)?\s*(<svg[\s\S]*?<\/svg>)\s*```/i.exec(reply)
+  if (block) {
+    const read = readDesign(block[1] ?? '')
+    if ('error' in read) reply = `${reply.replace(block[0], '').trim()}\n(That design can't be used: ${read.error} Ask again.)`
+    else { e.designDraft = read; reply = reply.replace(block[0], '').trim() }
+  }
+  log.push({ who: 'claude', text: reply || 'Here it is.' })
+  e.designThinking = false
+  $.ui.invalidate('ui.render')
+}
+
+// keeps the draft as one of the person's designs and puts it on the wallpaper
+async function keepDesign($: Api, e: Edit): Promise<void> {
+  const d = e.designDraft
+  if (!d) return
+  const home = homeDir()
+  const id = `${Date.now()}`
+  const design: Design = { id, name: `My sticker ${designs.size + 1}`, ...d }
+  await ensureFolder($, designDir(home))
+  await $.fs.write(`${designDir(home)}/${id}.json`, JSON.stringify(design))
+  designs.set(id, design)
+  addSticker(e, `custom:${id}`)
+}
+
+// a draft at three levels side by side, for the editor
+function draftPreview(d: { w: number; h: number; template: string }): string {
+  const gap = 12
+  const parts = [20, 60, 90].map((u, i) => `<g transform="translate(${i * (d.w + gap)} 0)">${fromTemplate(d, u).body}</g>`).join('')
+  const W = d.w * 3 + gap * 2
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 ${W + 16} ${d.h + 16}"><rect x="-8" y="-8" width="${W + 16}" height="${d.h + 16}" rx="10" fill="#4a5068"/>${parts}</svg>`
+}
+
+// reads how much of the context is used; when it changed and the wallpaper showing has a sticker on,
+// draws the wallpaper again with the new figure
+async function refreshContext($: Api): Promise<void> {
+  const pct = (await $.session.usage()).context?.percent
+  if (typeof pct !== 'number') return
+  const used = Math.max(0, Math.min(100, Math.round(pct)))
+  if (used === liveUsed) return
+  liveUsed = used
+  if (edit?.stickers?.some(st => st.on)) { edit.stickerRev = (edit.stickerRev ?? 0) + 1; $.ui.invalidate('ui.render') }
+  await redrawStickers($)
+}
+
+// draws the wallpaper showing again with its stickers as they are now (the context now, the sticker
+// designs of this version), when it has any on
+async function redrawStickers($: Api): Promise<void> {
+  const live = (list?: readonly Sticker[]) => !!list?.some(st => st.on)
+  // a picture being tried on the background stays until the editor is done
+  if (beforePreview !== undefined) return
+  const home = homeDir()
+  const current = await $.store.get('current')
+  const entry = typeof current === 'string' ? (await listEntries($, home)).find(x => x.id === current) : undefined
+  if (!entry || !live(entry.stickers)) return
+  const base = (await $.fs.read(`${libDir(home)}/${entry.id}.svg`)).trim()
+  const full = dressed(motionOf(entry).length > 0 ? withMotion(base, motionOf(entry)) : base, entry.stickers)
+  if (problemWith(full)) return
+  await $.store.set('svg', full)
+  thumbs.delete(entry.id)
+  if (full.includes('data-motion="1"')) {
+    // the next gust starts from the new picture, and what shows now takes it at once
+    movingFull = full
+    picture = picture?.startsWith('<svg data-rest="1"') ? restOf(full) : full
+  } else picture = full
+  $.ui.invalidate('ui.render')
+}
+
+// the characters the stickers that are on take at full size (at 100%, the longest figure)
+function stickerChars(e: Edit): number {
+  if (!e.stickers?.some(s => s.on)) return 0
+  const W = e.result?.width ?? 1600, H = e.result?.height ?? 1000
+  return stickerGroup(e.stickers, 100, W, H, designs).length
+}
+
+// converts the photo again when the stickers now on need a different share of the room
+async function refit($: Api, e: Edit): Promise<void> {
+  const chars = stickerChars(e)
+  const before = roomFor(e.stickerRoom ?? 0, e.moving), after = roomFor(chars, e.moving)
+  if (JSON.stringify(before) !== JSON.stringify(after) || (after && chars > (e.stickerRoom ?? 0))) await reconvert($, e)
+}
+
+function addSticker(e: Edit, art: string): void {
+  const list = (e.stickers ??= [])
+  // left of the chat, which covers the middle of the window, one under another: the right side is often
+  // under this panel and the bottom under the message box
+  const n = list.length
+  const s: Sticker = { id: `${Date.now()}`, art, x: 0.12 + 0.1 * Math.floor(n / 4), y: 0.2 + 0.17 * (n % 4), size: 0.14, tilt: 0, on: true }
+  list.push(s)
+  e.picked = s.id
+  e.stickerRev = (e.stickerRev ?? 0) + 1
+}
 
 async function reconvert($: Api, e: Edit): Promise<void> {
   const w = workDir()
   const f = e.frame
-  const { result, info } = await convertPhoto($, `${w}/edit.bmp`, f, e.moving)
+  const chars = stickerChars(e)
+  e.stickerRoom = chars
+  const { result, info } = await convertPhoto($, `${w}/edit.bmp`, f, e.moving, roomFor(chars, e.moving))
   e.frame = { ...f, panX: info.panX, panY: info.panY }
   if (info.srcW) { e.srcW = info.srcW; e.srcH = info.srcH }
   e.ms = info.ms
@@ -139,7 +304,7 @@ async function editEntry($: Api, home: string, id: string): Promise<string> {
   if (!entry.photo) return `${entry.name} was made before photos were kept, so it can't be edited. Make it again with + New wallpaper.`
   const s0 = entry.settings
   return loadPhoto($, `${libDir(home)}/${entry.photo}`, {
-    entryId: entry.id, name: entry.name, analysis: entry.analysis, analysisText: entry.analysisText, effects: entry.effects,
+    entryId: entry.id, name: entry.name, analysis: entry.analysis, analysisText: entry.analysisText, effects: entry.effects, stickers: entry.stickers?.filter(st => artOf(st.art, 0, designs)),
     ...(s0 ? { frame: s0.frame, gblur: s0.gblur, gop: s0.gop, moving: s0.moving } : {}),
   })
 }
@@ -155,7 +320,7 @@ async function saveEdit($: Api, home: string, asNew = false): Promise<string> {
   const settings: Settings = { frame: e.frame, gblur: e.gblur, gop: e.gop, moving: e.moving }
   // a still wallpaper drops its motion
   const effects = e.moving ? (e.effects ?? old?.effects ?? []) : []
-  const entry: Entry = { id, name: e.name?.trim() || old?.name || `Wallpaper ${entries.length + 1}`, effects, photo: `${id}.photo.jpg`, settings, analysis: e.analysis ?? old?.analysis, analysisText: e.analysisText ?? old?.analysisText }
+  const entry: Entry = { id, name: e.name?.trim() || old?.name || `Wallpaper ${entries.length + 1}`, effects, photo: `${id}.photo.jpg`, settings, analysis: e.analysis ?? old?.analysis, analysisText: e.analysisText ?? old?.analysisText, stickers: e.stickers?.length ? e.stickers : undefined, motionOff: effects.length > 0 ? old?.motionOff : undefined }
   await copyFile($, `${workDir()}/edit-photo.jpg`, `${libDir(home)}/${id}.photo.jpg`)
   await saveEntry($, home, entry, svg)
   thumbs.delete(id)
@@ -257,18 +422,18 @@ async function draftSuggestion($: Api, e: Edit): Promise<void> {
 // shows the editor's picture with its motion on the real background before it is saved; what was there
 // before comes back on Back or Cancel
 let beforePreview: string | undefined
-async function previewEdit($: Api, e: Edit): Promise<void> {
+async function previewEdit($: Api, e: Edit, quiet = false): Promise<void> {
   if (!e.result) return
   const still = e.result.svg.replace(/^<svg /, `<svg data-glass="${e.gblur} ${e.gop}" `)
-  const svg = e.moving && e.effects?.length ? withMotion(still, e.effects) : still
+  const svg = dressed(e.moving && e.effects?.length ? withMotion(still, e.effects) : still, e.stickers)
   const log = (e.chat ??= [])
   if (problemWith(svg)) {
-    log.push({ who: 'claude', text: `That motion does not fit (${svg.length.toLocaleString('en-US')} of ${MAX_CHARS.toLocaleString('en-US')} characters). Ask for fewer effects or smaller areas.` })
+    log.push({ who: 'claude', text: `That does not fit (${svg.length.toLocaleString('en-US')} of ${MAX_CHARS.toLocaleString('en-US')} characters). Ask for fewer effects or smaller areas, or turn a sticker off.` })
   } else {
     if (beforePreview === undefined) beforePreview = picture ?? ''
     picture = svg
     await $.theme.set(lookOf(svg))
-    log.push({ who: 'claude', text: `It is on your background now (not saved yet; chat glass: blur ${e.gblur} px, shade ${Math.round(e.gop * 100)}%). Tell me what to change, or press Save.` })
+    if (!quiet) log.push({ who: 'claude', text: `It is on your background now (not saved yet; chat glass: blur ${e.gblur} px, shade ${Math.round(e.gop * 100)}%). Tell me what to change, or press Save.` })
   }
   $.ui.invalidate('ui.render')
 }
@@ -311,7 +476,14 @@ type Entry = {
   settings?: Settings
   analysis?: Part[]
   analysisText?: string
+  /** Stickers placed on it, drawn over the picture when it is used. */
+  stickers?: Sticker[]
+  /** Motion switched off from the list: the effects stay saved, the picture shows still. */
+  motionOff?: boolean
 }
+
+// the motion a wallpaper plays now: its effects, unless motion is switched off for it in the list
+const motionOf = (entry: Entry): Effect[] => (entry.motionOff ? [] : entry.effects)
 
 const libDir = (home: string): string => `${home}/.claude/wallpapers`
 
@@ -378,7 +550,7 @@ async function useEntry($: Api, home: string, id: string): Promise<string> {
   const entry = (await listEntries($, home)).find(e => e.id === id)
   if (!entry) return 'That wallpaper is gone.'
   const base = (await $.fs.read(`${libDir(home)}/${id}.svg`)).trim()
-  const svg = entry.effects.length > 0 ? withMotion(base, entry.effects) : base
+  const svg = dressed(motionOf(entry).length > 0 ? withMotion(base, motionOf(entry)) : base, entry.stickers)
   const problem = problemWith(svg)
   if (problem) return problem
   await $.fs.write(`${workDir()}/base.svg`, base)
@@ -419,7 +591,7 @@ async function drawPane($: Api, e: any): Promise<any> {
     for (const entry of entries) {
       let thumb = thumbs.get(entry.id)
       if (!thumb && home) {
-        thumb = thumbnail(await $.fs.read(`${libDir(home)}/${entry.id}.svg`))
+        thumb = dressed(thumbnail(await $.fs.read(`${libDir(home)}/${entry.id}.svg`)), entry.stickers)
         thumbs.set(entry.id, thumb)
       }
       const isCurrent = entry.id === current
@@ -430,8 +602,17 @@ async function drawPane($: Api, e: any): Promise<any> {
             const line = home ? await useEntry($, home, entry.id) : ''
             $.ui.invalidate('ui.render')
             void line
-          }}>{`${isCurrent ? '● ' : ''}${entry.name}${entry.effects.length > 0 ? ' · moving' : ''}`}</Button>
+          }}>{`${isCurrent ? '● ' : ''}${entry.name}${motionOf(entry).length > 0 ? ' · moving' : ''}`}</Button>
           <Box flexDirection="row" gap={1} flexWrap="wrap">
+          {entry.effects.length > 0 ? (
+            <Button key={`motion-${entry.id}`} variant={entry.motionOff ? undefined : 'primary'} onPress={async () => {
+              if (!home) return
+              await saveEntry($, home, { ...entry, motionOff: entry.motionOff ? undefined : true })
+              // the wallpaper showing changes at once; another one just keeps the setting for when it is used
+              if (isCurrent && beforePreview === undefined) await useEntry($, home, entry.id)
+              $.ui.invalidate('ui.render')
+            }}>{entry.motionOff ? 'Motion off' : 'Motion on'}</Button>
+          ) : null}
           <Button key={`edit-${entry.id}`} onPress={async () => {
             let line: string
             try { line = home ? await editEntry($, home, entry.id) : '' } catch (err) { line = `Failed: ${err instanceof Error ? err.message : String(err)}` }
@@ -457,6 +638,16 @@ async function drawPane($: Api, e: any): Promise<any> {
     const e2 = edit
     const press = (f: () => void) => async () => { if (edit) { f(); await reconvert($, edit) }; $.ui.invalidate('ui.render') }
     const opt = (pairs: [string, string][]) => pairs.map(([value, label]) => ({ value, label }))
+    // the preview with its stickers, sized in cells to the picture's shape (see CELL_TALL)
+    const picked = e2?.stickers?.find(s => s.id === e2.picked)
+    const pw = Math.min(half, 64)
+    const ph = e2?.result ? Math.max(4, Math.round((pw * e2.result.height) / Math.max(1, e2.result.width) / CELL_TALL)) : 8
+    const previewSvg = e2?.preview ? withGlass(dressed(e2.preview, e2.stickers), e2.gblur, e2.gop) : undefined
+    // every change to the stickers shows on the real background at once (not saved until Save)
+    const stickerPress = (f: () => void | Promise<void>, refitAfter = false) => async () => {
+      if (edit) { await f(); if (refitAfter) await refit($, edit); await previewEdit($, edit, true) }
+      $.ui.invalidate('ui.render')
+    }
     const editor = e2 ? (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" gap={2} flexWrap="wrap">
@@ -479,8 +670,20 @@ async function drawPane($: Api, e: any): Promise<any> {
             ) : null}
           </Box>
           <Box flexDirection="column" gap={1}>
-            <Text dimColor>How it will look</Text>
-            {e2.preview && Svg ? <Box key={`preview-${e2.rev}-${e2.gblur}-${e2.gop}`} width={Math.min(half, 64)}><Svg source={withGlass(e2.preview, e2.gblur, e2.gop)} alt="How it will look, with the chat glass" /></Box> : null}
+            <Text dimColor>{picked ? 'How it will look · click or drag here to place the sticker' : 'How it will look'}</Text>
+            {previewSvg && Svg ? (
+              // the placing area needs a height in cells (a box sized only by its picture gives it none),
+              // so the box is made as tall as the picture draws: its width in cells times the picture's
+              // shape times how much taller than wide a cell is
+              <Box position="relative" width={pw} height={ph}>
+                <Box key={`preview-${e2.rev}-${e2.gblur}-${e2.gop}-${e2.stickerRev ?? 0}`} width="100%" height="100%"><Svg source={previewSvg} alt="How it will look, with the chat glass" /></Box>
+                {picked ? (
+                  <Box position="absolute" top={0} left={0} width="100%" height="100%">
+                    <Client key="place" module="./place.ts" props={{}} width="100%" height="100%" />
+                  </Box>
+                ) : null}
+              </Box>
+            ) : null}
             <Text dimColor>{e2.result ? `${e2.result.width} × ${e2.result.height} px, ${e2.result.colours} colors, ${e2.result.layers} layer${e2.result.layers > 1 ? 's' : ''} · ${e2.result.chars.toLocaleString('en-US')} characters · ${e2.ms ?? 0} ms` : (e2.note ?? '')}</Text>
           </Box>
         </Box>
@@ -496,6 +699,58 @@ async function drawPane($: Api, e: any): Promise<any> {
           <Select key="aspect" label="Aspect ratio" value={String(e2.frame.aspect)} options={opt([['1.6', '16:10 (MacBook)'], ['1.7778', '16:9'], ['1.5', '3:2'], ['2.3333', '21:9']])} onSelect={(v: string) => press(() => { e2.frame = { ...e2.frame, aspect: Number(v) } })()} />
           <Button key="center" onPress={press(() => { e2.frame = { ...e2.frame, panX: 0, panY: 0 } })}>Center</Button>
           <Button key="motion" onPress={press(() => { e2.moving = !e2.moving })}>{e2.moving ? 'Motion: on' : 'Motion: off'}</Button>
+        </Box>
+        <Box flexDirection="column" gap={1}>
+          <Text bold>Context stickers</Text>
+          <Text dimColor>Each one shows how much of the context is used and updates as you chat. Add one, then click or drag on the preview to place it. This panel and the message box cover part of the background.</Text>
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            {Object.entries(STYLES).map(([name, st]) => (
+              <Button key={`add-${name}`} onPress={stickerPress(() => addSticker(e2, `context:${name}`), true)}>{st.label}</Button>
+            ))}
+            {[...designs.values()].map(d => (
+              <Button key={`add-design-${d.id}`} onPress={stickerPress(() => addSticker(e2, `custom:${d.id}`), true)}>{d.name}</Button>
+            ))}
+          </Box>
+          {(e2.stickers ?? []).map(st => (
+            <Box key={`st-${st.id}`} flexDirection="row" gap={1} flexWrap="wrap">
+              <Button key={`pick-${st.id}`} variant={st.id === e2.picked ? 'primary' : undefined} onPress={stickerPress(() => { e2.picked = st.id === e2.picked ? undefined : st.id })}>{`${st.id === e2.picked ? '● ' : ''}${labelOf(st.art, designs)} · ${Math.round(st.size * 100)}%`}</Button>
+              <Button key={`smaller-${st.id}`} onPress={stickerPress(() => { st.size = Math.max(0.03, Math.round(st.size * 0.8 * 1000) / 1000); e2.picked = st.id; e2.stickerRev = (e2.stickerRev ?? 0) + 1 })}>－</Button>
+              <Button key={`bigger-${st.id}`} onPress={stickerPress(() => { st.size = Math.min(0.6, Math.round(st.size * 1.25 * 1000) / 1000); e2.picked = st.id; e2.stickerRev = (e2.stickerRev ?? 0) + 1 })}>＋</Button>
+              <Text dimColor>{st.on ? 'shown' : 'hidden'}</Text>
+              <Button key={`on-${st.id}`} onPress={stickerPress(() => { st.on = !st.on; e2.stickerRev = (e2.stickerRev ?? 0) + 1 }, true)}>{st.on ? 'Hide' : 'Show'}</Button>
+              <Button key={`rm-${st.id}`} onPress={stickerPress(() => {
+                e2.stickers = (e2.stickers ?? []).filter(x => x.id !== st.id)
+                if (e2.picked === st.id) e2.picked = undefined
+                e2.stickerRev = (e2.stickerRev ?? 0) + 1
+              }, true)}>🗑</Button>
+            </Box>
+          ))}
+          {picked ? (
+            <Box flexDirection="row" gap={3} flexWrap="wrap">
+              <Client key={`s-ssize-${picked.id}`} module="./slider.ts" props={{ name: 'ssize', label: 'Sticker size', min: 0.03, max: 0.6, value: picked.size, unit: '%', scale: 100 }} width={sliderW} height={2} />
+              <Client key={`s-stilt-${picked.id}`} module="./slider.ts" props={{ name: 'stilt', label: 'Tilt', min: -45, max: 45, value: picked.tilt, unit: '°' }} width={sliderW} height={2} />
+            </Box>
+          ) : null}
+          <Text bold>Design your own with Claude</Text>
+          <Text dimColor>Describe the look; Claude draws a gauge that fills with the context used. Change it by chatting, then add it.</Text>
+          {(e2.designChat ?? []).slice(-6).map((l, k) => <Text key={`dchat-${k}`} color={l.who === 'you' ? undefined : 'suggestion'}>{`${l.who === 'you' ? 'You' : 'Claude'}: ${l.text}`}</Text>)}
+          {e2.designThinking ? <Text dimColor>Claude is designing…</Text> : null}
+          {e2.designDraft && Svg ? (
+            <Box flexDirection="column" gap={1}>
+              <Box key={`draft-${(e2.designChat ?? []).length}`} width={Math.min(half, 48)}><Svg source={draftPreview(e2.designDraft)} alt="The design at 20%, 60% and 90% used" /></Box>
+              <Box flexDirection="row" gap={2} flexWrap="wrap">
+                <Button key="keep-design" variant="primary" onPress={stickerPress(() => keepDesign($, e2), true)}>Add this sticker</Button>
+                <Button key="drop-design" onPress={() => { e2.designDraft = undefined; e2.designChat = []; $.ui.invalidate('ui.render') }}>Start over</Button>
+              </Box>
+            </Box>
+          ) : null}
+          <Box width="100%" flexDirection="column">
+            <Input key={`design-in-${(e2.designChat ?? []).length}`} rows={3} placeholder="e.g. a thin glass bar with the number on the right, soft neon" value={e2.designInput ?? ''} submitLabel="Send" onInput={(v: string) => { e2.designInput = v }} onSubmit={async (v: string) => {
+              const text = v.trim()
+              if (text && !e2.designThinking) { e2.designInput = ''; await designSend($, e2, text) }
+            }} />
+          </Box>
+          {e2.stickers?.some(st => st.on) ? <Button key="show-stickers" onPress={async () => { await previewEdit($, e2) }}>Show on the background</Button> : null}
         </Box>
         {e2.moving ? (
           <Box flexDirection="column" gap={1}>
@@ -637,21 +892,22 @@ export const register: Register = on => {
     await $.command.register({ name: 'wallpaper', description: 'Open your wallpapers: pick one, make a new one, edit or delete' })
     await $.command.register({ name: 'wallpaper-off', description: 'Take the wallpaper off' })
     await ensureFolder($, workDir())
+    await loadDesigns($, homeDir()).catch(() => undefined)
     const stored = await $.store.get('svg')
     picture = typeof stored === 'string' ? stored : undefined
+    const pct = (await $.session.usage().catch(() => undefined))?.context?.percent
+    if (typeof pct === 'number') liveUsed = Math.max(0, Math.min(100, Math.round(pct)))
     // a moving picture plays one gust every CYCLE_MS and shows its still rest in between (motion.ts says why);
     // drawing it again, marked with the next gust's number, starts the next gust
     gusts?.cancel()
     let gust = 0
-    // the full moving picture whose gusts are being played; `picture` holds it during a gust and its still
-    // rest (restOf) in between
-    let moving: string | undefined
+    movingFull = undefined
     gusts = $.clock.every(CYCLE_MS, () => {
-      if (picture?.includes('data-motion="1"')) moving = picture
-      else if (!picture?.startsWith('<svg data-rest="1"')) moving = undefined
-      if (!moving) return
-      const shown = nextGust(moving, ++gust)
-      moving = shown
+      if (picture?.includes('data-motion="1"')) movingFull = picture
+      else if (!picture?.startsWith('<svg data-rest="1"')) movingFull = undefined
+      if (!movingFull) return
+      const shown = nextGust(movingFull, ++gust)
+      movingFull = shown
       picture = shown
       $.ui.invalidate('ui.render')
       $.clock.after(GUST_MS, () => {
@@ -660,12 +916,31 @@ export const register: Register = on => {
         $.ui.invalidate('ui.render')
       })
     })
+    // the stored picture may carry stickers drawn by an older version or an older figure: draw them again
+    await redrawStickers($).catch(() => undefined)
     // a reload starts the module over, so the background is claimed and drawn again
     if (picture) {
       await $.theme.set(lookOf(picture))
       $.ui.invalidate('ui.render')
     }
     return next(e)
+  })
+
+  // the live context sticker follows the context: read again after each prompt, turn and compaction
+  on('prompt.submit', async ($, e, next) => {
+    const sent = await next(e)
+    await refreshContext($).catch(() => undefined)
+    return sent
+  })
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    await refreshContext($).catch(() => undefined)
+    return done
+  })
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    await refreshContext($).catch(() => undefined)
+    return done
   })
 
   // Claude's reading of the photo, for the editor's motion chat
@@ -693,9 +968,10 @@ export const register: Register = on => {
     if (!entry) return { result: 'No wallpaper from the library is showing. Pick one with /wallpaper first.' }
     const base = (await $.fs.read(`${libDir(home)}/${entry.id}.svg`)).trim()
     if (layersOf(base).length > 1) return { result: `${entry.name} is a two-layer still; open it with Edit, turn Motion on and save it as one layer first.` }
-    const problem = problemWith(withMotion(base, effects))
+    const problem = problemWith(dressed(withMotion(base, effects), entry.stickers))
     if (problem) return { result: problem }
-    await saveEntry($, home, { ...entry, effects })
+    // motion asked for in the conversation plays, even where it was switched off in the list
+    await saveEntry($, home, { ...entry, effects, motionOff: undefined })
     return { result: await useEntry($, home, entry.id) }
   })
 
@@ -707,7 +983,18 @@ export const register: Register = on => {
       const c = cropOf({ width: ed.srcW, height: ed.srcH, rgba: new Uint8Array(0) }, ed.frame)
       ed.frame = { ...ed.frame, panX: c.panX, panY: c.panY }
     }
-    if (d.kind === 'slider' && typeof d.value === 'number') {
+    const st = ed.stickers?.find(x => x.id === ed.picked)
+    if (d.kind === 'place' && st && typeof d.fx === 'number' && typeof d.fy === 'number') {
+      st.x = Math.round(d.fx * 1000) / 1000
+      st.y = Math.round(d.fy * 1000) / 1000
+      ed.stickerRev = (ed.stickerRev ?? 0) + 1
+      if (d.final) await previewEdit($, ed, true)
+    } else if (d.kind === 'slider' && typeof d.value === 'number' && (d.name === 'ssize' || d.name === 'stilt')) {
+      if (st && d.name === 'ssize') st.size = Math.round(d.value * 1000) / 1000
+      if (st && d.name === 'stilt') st.tilt = Math.round(d.value)
+      ed.stickerRev = (ed.stickerRev ?? 0) + 1
+      if (d.final) await previewEdit($, ed, true)
+    } else if (d.kind === 'slider' && typeof d.value === 'number') {
       if (d.name === 'zoom') ed.frame = { ...ed.frame, zoom: d.value }
       if (d.name === 'dim') ed.frame = { ...ed.frame, dim: d.value }
       if (d.name === 'gblur') ed.gblur = Math.round(d.value)

@@ -379,6 +379,17 @@ function keep(): void {
 
 let bestW = 0, bestH = 0, bestColours = 0, bestLayers = 0
 
+// budgets the host sets for the next `convert`, leaving room for stickers; 0 keeps the usual ones
+let overLayer = 0, overTotal = 0
+
+/**
+ * Sets the budgets of the next `convert`, in characters: each layer's, and the whole picture's. 0 keeps
+ * the usual budget (118,000 moving; 125,000 a layer and 250,000 in all still).
+ */
+export function budget(layer: i32, total: i32): void {
+  overLayer = layer; overTotal = total
+}
+
 /**
  * Converts the framed part of the photo into the largest runs-of-colour SVG that fits the app's limits,
  * as `convert` in convert.ts does (same search, same budgets).
@@ -388,8 +399,8 @@ let bestW = 0, bestH = 0, bestColours = 0, bestLayers = 0
 export function convert(aspect: f64, zoom: f64, panX: f64, panY: f64, dim: f64, moving: bool): i32 {
   crop(aspect, zoom, panX, panY)
   const px = cPanX, py = cPanY
-  const layerBudget = moving ? 118000 : 125000
-  const budget = moving ? 118000 : 250000
+  const layerBudget = overLayer > 0 ? overLayer : moving ? 118000 : 125000
+  const budget = overTotal > 0 ? overTotal : moving ? 118000 : 250000
   const maxLayers = moving ? 1 : 2
   let haveBest = false
   outLen = 0

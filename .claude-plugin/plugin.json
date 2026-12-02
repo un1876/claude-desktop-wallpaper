@@ -1,6 +1,6 @@
 {
   "name": "desktop-wallpaper",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Your own photo as the Claude desktop app background, still or moving: a wallpaper library and editor in an app panel (macOS and Windows) and Claude-guided motion.",
   "author": {
     "name": "un1876"

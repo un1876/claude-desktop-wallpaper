@@ -84,14 +84,50 @@ function brightRuns(runs: readonly Run[], X: number, Y: number, RW: number, RH: 
 // the rest between gusts must have no animation running at all. Wind effects step FPS times a second;
 // ambient ones (shimmer, twinkle, flicker) change on one shared TICK clock so their changes land on the
 // same frames.
-const CYCLE = 12
+//
+// How smooth and how often is the wallpaper's motion quality, 0 to 100 (`timingOf`): 30 is the timing these
+// pictures always had, 100 moves at 24 frames a second with no rest between gusts, 0 at 4 frames a second
+// once every 20 seconds. The higher, the more the app redraws and the more CPU it takes.
 const GUST = 3.6
-const FPS = 8
-const TICK = 0.3
-/** How often the plugin should draw a moving picture again to start its next gust, in milliseconds. */
-export const CYCLE_MS = CYCLE * 1000
+/** The motion quality wallpapers have when none is set: the timing before quality could be chosen. */
+export const DEFAULT_QUALITY = 30
 /** How long a gust lasts with its staggered starts, in milliseconds; after it the picture can rest. */
 export const GUST_MS = (GUST + 1) * 1000
+/** How often a gust starts at the default quality, in milliseconds. */
+export const CYCLE_MS = 12000
+
+/**
+ * The timing for a motion quality.
+ *
+ * @param quality - 0 to 100; anything else is read as {@link DEFAULT_QUALITY}.
+ * @returns Frames a second of wind effects, the ambient clock's tick in seconds, and seconds between gusts.
+ */
+export function timingOf(quality?: number): { fps: number; tick: number; cycle: number } {
+  const q = typeof quality === 'number' && quality >= 0 && quality <= 100 ? quality : DEFAULT_QUALITY
+  const mix = (a: number, b: number, t: number): number => a + (b - a) * t
+  // 0 to 30 eases down to the lightest; 30 to 100 rises to gusts back to back
+  if (q < DEFAULT_QUALITY) {
+    const t = 1 - q / DEFAULT_QUALITY
+    // the ambient clock stays at 0.3 s: slower beats would outlast the gust and be cut off by the rest
+    return { fps: Math.round(mix(8, 4, t)), tick: 0.3, cycle: Math.round(mix(12, 20, t) * 10) / 10 }
+  }
+  const t = (q - DEFAULT_QUALITY) / (100 - DEFAULT_QUALITY)
+  return { fps: Math.round(mix(8, 24, t)), tick: Math.round(mix(0.3, 0.1, t) * 100) / 100, cycle: Math.round(mix(12, GUST + 1, t) * 10) / 10 }
+}
+
+/**
+ * How often the plugin should draw a moving picture again to start its next gust, in milliseconds.
+ *
+ * @param svg - A picture from {@link withMotion}, {@link nextGust} or {@link restOf}.
+ */
+export function cycleMsOf(svg: string): number {
+  const m = /^<svg[^>]*?\sdata-cycle="([\d.]+)"/.exec(svg)
+  return m ? Math.max(GUST_MS, Number(m[1]) * 1000) : CYCLE_MS
+}
+
+// the timing of the picture being made; withMotion sets it before drawing any effect
+let FPS = 8
+let TICK = 0.3
 const pc = (f: number): string => `${n1(f * 100)}%`
 // how many times an ambient beat of `period` seconds repeats within one gust
 const beats = (period: number): number => Math.max(1, Math.round(GUST / period))
@@ -365,9 +401,13 @@ export function restOf(svg: string): string {
  *
  * @param base - A one-layer picture made of runs of colour.
  * @param effects - The motion to add.
+ * @param quality - How smooth and how often, 0 to 100 (see {@link timingOf}); the default when absent.
  * @returns One SVG holding the picture and its motion. It can exceed `MAX_CHARS`; check it before drawing.
  */
-export function withMotion(base: string, effects: readonly Effect[]): string {
+export function withMotion(base: string, effects: readonly Effect[], quality?: number): string {
+  const timing = timingOf(quality)
+  FPS = timing.fps
+  TICK = timing.tick
   const { W, H } = sizeOf(base)
   const runs = runsOf(base)
   let css = ''
@@ -396,5 +436,7 @@ export function withMotion(base: string, effects: readonly Effect[]): string {
   css += '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
   const overlay = `<style>${css}</style><g data-motion="1">${body}</g>`
   const end = picture.lastIndexOf('</svg>')
-  return picture.slice(0, end) + overlay + picture.slice(end)
+  const out = picture.slice(0, end) + overlay + picture.slice(end)
+  // a timing other than the default is written on the picture, for the plugin's gust clock
+  return timing.cycle === CYCLE_MS / 1000 ? out : out.replace(/^<svg/, `<svg data-cycle="${timing.cycle}"`)
 }

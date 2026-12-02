@@ -10,12 +10,16 @@
 // gives the photo less room while stickers are on (`roomFor`).
 
 import { layersOf, MAX_CHARS, MAX_TOTAL } from './pictures'
+import { decodeRuns, encodeRuns } from './photo-sticker'
 
 /** A sticker placed on a wallpaper. */
 export type Sticker = {
   /** Unique on its wallpaper. */
   id: string
-  /** `context:<style>`, one of {@link STYLES}, or `custom:<design id>`, one the person designed. */
+  /**
+   * `context:<style>`, one of {@link STYLES}; `custom:<design id>`, one the person designed with Claude; or
+   * `photo:<design id>`, a photo the person cut out.
+   */
   art: string
   /** Centre, in fractions of the picture from its top-left. */
   x: number
@@ -25,13 +29,22 @@ export type Sticker = {
   /** Tilt in degrees, clockwise. */
   tilt: number
   on: boolean
+  /** How a photo sticker shows the share used (see {@link SHOWS}); `fill` when absent. */
+  show?: string
 }
 
 /** A sticker's drawing in its own units: its size and the SVG inside it. */
 export type Art = { w: number; h: number; body: string }
 
-/** A sticker the person designed: a name and a template (see TEMPLATE_RULES). */
-export type Design = { id: string; name: string; w: number; h: number; template: string }
+/**
+ * A sticker the person made: a design written with Claude (`template`, see TEMPLATE_RULES), or a photo they
+ * cut out (`photo`, one path of runs per colour, from photo-sticker.ts), `w` × `h` in its own units.
+ */
+export type Design = {
+  id: string; name: string; w: number; h: number; template?: string; photo?: { hex: string; d: string }[]
+  /** A photo's own look designed with Claude (a template placing this photo), shown as its `look` form. */
+  look?: { w: number; h: number; template: string }
+}
 
 const n2 = (v: number): string => String(Math.round(v * 100) / 100)
 
@@ -113,6 +126,147 @@ function capsule(u: number, c: string): Art {
   }
 }
 
+// ---- photos the person cut out ----
+
+/** The ways a photo sticker shows the share used, with the label the editor shows. */
+export const SHOWS: Record<string, string> = { fill: 'Fill', bar: 'Bar', badge: 'Badge', look: 'Designed' }
+
+// the colours of the part of a photo not yet filled: the same lightness, dark and grey
+function greyOf(hex: string): string {
+  const lum = (0.2126 * parseInt(hex.slice(0, 2), 16) + 0.7152 * parseInt(hex.slice(2, 4), 16) + 0.0722 * parseInt(hex.slice(4, 6), 16)) / 255
+  const v = Math.round(28 + lum * 80).toString(16).padStart(2, '0')
+  return v + v + v
+}
+
+/**
+ * Which `data-tone` takes a photo colour: `light` for whites and pale greys (not a bright yellow or green),
+ * `dark` for blacks and deep shadows, `other` for the rest (any tone leaves those as they are).
+ */
+export function toneOf(hex: string): 'light' | 'dark' | 'other' {
+  const ch = (i: number) => parseInt(hex.slice(i, i + 2), 16)
+  const lum = (0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4)) / 255
+  const chroma = Math.max(ch(0), ch(2), ch(4)) - Math.min(ch(0), ch(2), ch(4))
+  if (lum >= 0.68 && chroma <= 32) return 'light'
+  if (lum <= 0.3) return 'dark'
+  return 'other'
+}
+
+// a rough name for a colour, for the design chat, which cannot see the photo
+function hueName(hex: string): string {
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+  const hi = Math.max(r, g, b), lo = Math.min(r, g, b)
+  if (hi - lo < 0.12) return hi > 0.7 ? 'white' : hi < 0.3 ? 'black' : 'grey'
+  const d = hi - lo
+  const hue = (hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60
+  const name = hue < 15 || hue >= 330 ? 'red' : hue < 40 ? 'orange' : hue < 70 ? 'yellow' : hue < 165 ? 'green' : hue < 200 ? 'cyan' : hue < 260 ? 'blue' : hue < 300 ? 'purple' : 'pink'
+  return hi < 0.35 ? `dark ${name}` : lo > 0.7 ? `pale ${name}` : name
+}
+
+/**
+ * A cut-out photo's colours by tone, for the design chat: each tone's share of the photo's area and its
+ * commonest colours, so a request such as "the white petals" can be matched to `data-tone`.
+ */
+export function tonesOf(d: Design): { tone: 'light' | 'dark' | 'other'; share: number; colours: { hex: string; name: string }[] }[] {
+  const area = new Map<string, number>()
+  for (const p of d.photo ?? []) area.set(p.hex, (area.get(p.hex) ?? 0) + decodeRuns(p.d).reduce((n, r) => n + r.len, 0))
+  const total = [...area.values()].reduce((n, v) => n + v, 0) || 1
+  return (['light', 'dark', 'other'] as const).map(tone => {
+    const mine = [...area.entries()].filter(([hex]) => toneOf(hex) === tone).sort((a, b) => b[1] - a[1])
+    return { tone, share: Math.round((mine.reduce((n, [, v]) => n + v, 0) / total) * 100), colours: mine.slice(0, 4).map(([hex]) => ({ hex, name: hueName(hex) })) }
+  })
+}
+
+// a photo colour moved toward the tint by `amount` (0 to 1) when its lightness matches the tone; a light
+// colour keeps some of its lightness so white petals turn a clear red, not a dark one
+function tinted(hex: string, t: { hex: string; tone: string; amount: number }): string {
+  const ch = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16)
+  const lum = (0.2126 * ch(hex, 0) + 0.7152 * ch(hex, 2) + 0.0722 * ch(hex, 4)) / 255
+  if ((t.tone === 'light' || t.tone === 'dark') && toneOf(hex) !== t.tone) return hex
+  const to = t.hex.replace('#', '')
+  if (!/^[0-9a-fA-F]{6}$/.test(to)) return hex
+  // at most 90%, so the photo's shading still shows when it is all that colour
+  const a = Math.max(0, Math.min(1, t.amount)) * 0.9
+  // keep the photo's shading: the tint is scaled by how light the colour is
+  const shade = 0.55 + 0.45 * lum
+  return [0, 2, 4].map(i => Math.round(ch(hex, i) * (1 - a) + ch(to, i) * shade * a).toString(16).padStart(2, '0')).join('')
+}
+
+// each photo's runs, read once
+const photoRuns = new WeakMap<object, { hex: string; runs: { x: number; y: number; len: number }[] }[]>()
+
+/**
+ * A cut-out photo drawn with its top-left at (ox, oy), `k` units a pixel.
+ *
+ * @param cut - Rows of the photo above this one are drawn dark grey (the part not yet filled); 0 for none.
+ */
+export function photoBody(d: Design, ox: number, oy: number, k: number, cut: number, tint?: { hex: string; tone: string; amount: number }): string {
+  const list = d.photo ?? []
+  let parts = photoRuns.get(list)
+  if (!parts) { parts = list.map(p => ({ hex: p.hex, runs: decodeRuns(p.d) })); photoRuns.set(list, parts) }
+  const scale = k === 1 ? '' : ` scale(${n2(k)})`
+  let out = `<g fill="none" stroke-width="1.2" transform="translate(${n2(ox)} ${n2(oy + 0.5 * k)})${scale}">`
+  for (const p of parts) {
+    const hex = tint ? tinted(p.hex, tint) : p.hex
+    if (cut <= 0) { out += `<path stroke="#${hex}" d="${encodeRuns(p.runs)}"/>`; continue }
+    const above = p.runs.filter(r => r.y < cut), below = p.runs.filter(r => r.y >= cut)
+    if (below.length) out += `<path stroke="#${hex}" d="${encodeRuns(below)}"/>`
+    if (above.length) out += `<path stroke="#${greyOf(p.hex)}" d="${encodeRuns(above)}"/>`
+  }
+  return out + '</g>'
+}
+
+/**
+ * A photo sticker for the share used.
+ *
+ * `fill`: the photo fills from the bottom: the share used keeps its colours, the rest is dark grey, and the
+ * figure sits under it on a pill of the state colour. `bar`: the photo as it is, a bar under it filling in
+ * the state colour, the figure beside the bar. `badge`: the photo as it is, the figure on a pill of the state
+ * colour over its top-right corner.
+ */
+function photoArt(d: Design, u: number, c: string, show: string): Art {
+  const { w, h } = d
+  // the figure's height follows the photo's size, so a small and a large photo look alike once sized
+  const fh = Math.max(8, Math.round(Math.max(w, h) * 0.11))
+  const figW = (k: number) => ((`${k}%`.length - 1) * 8.4 + 6) * (fh / 10)
+  const draw = (ox: number, oy: number, cut: number): string => photoBody(d, ox, oy, 1, cut)
+  if (show === 'bar') {
+    const bh = Math.max(6, Math.round(fh * 0.9)), gap = Math.round(fh * 0.5)
+    // room beside the bar for the widest figure, 100%, on its pill
+    const room = figW(100) + fh * 0.8 + gap
+    const bw = Math.max(w - room, fh * 4)
+    const W = Math.max(w, bw + room), y = h + gap
+    const fw = ((bw - 4) * u) / 100
+    return {
+      w: W, h: h + gap + Math.max(bh, fh),
+      body: draw((W - w) / 2, 0, 0) +
+        `<rect x="1" y="${n2(y)}" width="${n2(bw)}" height="${bh}" rx="${n2(bh / 2)}" ${SHADE}/><rect x="1" y="${n2(y)}" width="${n2(bw)}" height="${bh}" rx="${n2(bh / 2)}" ${LINE} stroke-width="1.5"/>` +
+        (fw > 0.5 ? `<rect x="3" y="${n2(y + 2)}" width="${n2(fw)}" height="${bh - 4}" rx="${n2(Math.min((bh - 4) / 2, fw / 2))}" fill="${c}"/>` : '') +
+        `<rect x="${n2(bw + gap / 2)}" y="${n2(y + bh / 2 - fh * 0.8)}" width="${n2(figW(u) + fh * 0.8)}" height="${n2(fh * 1.6)}" rx="${n2(fh * 0.8)}" ${SHADE}/>` +
+        figure(u, bw + gap / 2 + (figW(u) + fh * 0.8) / 2, y + bh / 2, fh),
+    }
+  }
+  if (show === 'badge') {
+    const ph = fh * 1.7, pw = figW(u) + fh * 1.1
+    const pad = Math.round(ph / 2)
+    return {
+      w: w + pad, h: h + pad,
+      body: draw(0, pad, 0) +
+        `<rect x="${n2(w + pad - pw - 1)}" y="1" width="${n2(pw)}" height="${n2(ph)}" rx="${n2(ph / 2)}" fill="${c}" stroke="#ffffff" stroke-opacity=".9" stroke-width="1.5"/>` +
+        figure(u, w + pad - pw / 2 - 1, 1 + ph / 2, fh),
+    }
+  }
+  // fill
+  const ph = fh * 1.7, gap = Math.round(fh * 0.4)
+  const pw = figW(u) + fh * 1.1
+  const W = Math.max(w, pw + 2)
+  return {
+    w: W, h: h + gap + ph,
+    body: draw((W - w) / 2, 0, Math.round(h * (1 - u / 100))) +
+      `<rect x="${n2((W - pw) / 2)}" y="${n2(h + gap)}" width="${n2(pw)}" height="${n2(ph)}" rx="${n2(ph / 2)}" fill="${c}"/>` +
+      figure(u, W / 2, h + gap + ph / 2, fh),
+  }
+}
+
 /** The sticker styles drawn here, by name, with the label the editor shows. */
 export const STYLES: Record<string, { label: string; draw: (used: number, colour: string) => Art }> = {
   battery: { label: 'Battery', draw: battery },
@@ -134,13 +288,24 @@ export const TEMPLATE_RULES = [
   '2. data-colour="1" on any other element makes its fill (or stroke, when its fill is none) that same colour.',
   '3. <g data-figure="CX CY H"/> marks where the share is written, centred on (CX, CY) and H units tall; add fill="#hex" on it to',
   'colour the figure (default white). Never write digits yourself.',
-  'Make it clean and stylish, flat shapes, no faces. Make the empty part of the gauge visible on both dark and light wallpapers',
-  '(for example a translucent dark body with a light outline).',
+  '4. <g data-photo="ID X Y H"/> places one of the person\'s cut-out photos (listed with their ids when there are any) with',
+  'its top-left at (X, Y), H units tall; its width follows its shape. Add data-fill="1" on it to make the photo itself the',
+  'gauge: its used share keeps its colours from the bottom up and the rest turns dark grey. Add data-tint="#hex" on it to',
+  'colour the photo itself toward that colour as the context fills (unchanged at 0%, fully that colour at 100%), and',
+  'data-tone="light" (whites and pale greys, such as white petals) or "dark" (blacks and deep shadows) to colour only those. Use a photo whenever the',
+  'person asks for theirs, and size the viewBox around it. A sticker may leave out the figure when the person asks.',
+  '5. data-show="A B" on any element or group shows it only while the share used is at least A and below B (0 to 101), for',
+  'stages: a part that appears past 80%, another look below half. Several elements with different ranges make a design that',
+  'changes as the context fills. Only these markers change with the share used; when asked for a change they cannot',
+  'make, say so and offer the nearest one.',
+  'Keep it clean and flat, no faces, and add nothing the person did not ask for. When there is a gauge or a filling photo,',
+  'make its empty part visible on both dark and light wallpapers (for example a translucent dark body with a light outline).',
 ].join(' ')
 
 const ELEMENTS = new Set(['g', 'rect', 'circle', 'ellipse', 'line', 'path', 'polygon', 'polyline'])
 const ATTRS = new Set(['x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'd', 'points', 'fill', 'stroke',
-  'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform', 'data-gauge', 'data-colour', 'data-figure'])
+  'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform', 'data-gauge', 'data-colour', 'data-figure',
+  'data-photo', 'data-fill', 'data-show', 'data-tint', 'data-tone'])
 
 /**
  * Reads a design Claude wrote, keeping only the elements and attributes the rules allow.
@@ -171,15 +336,60 @@ export function readDesign(svg: string): { w: number; h: number; template: strin
     if (attrs.includes('data-gauge=')) gauges++
     out += `<${el}${attrs}${self || el !== 'g' ? '/' : ''}>`
   }
-  if (gauges === 0 && !out.includes('data-figure=')) return { error: 'The design has no gauge and no figure, so it would not show the context.' }
+  if (gauges === 0 && !/data-figure=|data-fill="1"|data-show=|data-tint=|data-colour="1"/.test(out)) return { error: 'The design has no gauge and no figure, so it would not show the context.' }
   if (out.length > 6000) return { error: 'The design is too long (keep it under 6,000 characters).' }
   return { w, h, template: out }
 }
 
-/** Fills a design's template for the share used: the gauge, the coloured parts and the figure. */
-export function fromTemplate(d: { w: number; h: number; template: string }, used: number): Art {
+/**
+ * Leaves out the elements of a template whose `data-show="A B"` range does not hold the share used; a group
+ * goes with everything inside it.
+ */
+export function stagesOf(template: string, used: number): string {
+  if (!template.includes('data-show=')) return template
+  let out = '', skip = 0, at = 0
+  const tag = /<(\/?)([a-zA-Z]+)([^>]*?)(\/?)>/g
+  let t: RegExpExecArray | null
+  while ((t = tag.exec(template))) {
+    const [all, close, name, rest, self] = t
+    const text = template.slice(at, t.index)
+    at = t.index + all.length
+    if (skip > 0) {
+      // inside a group being left out: only its depth matters
+      if ((name ?? '').toLowerCase() === 'g' && !self) skip += close ? -1 : 1
+      continue
+    }
+    out += text
+    const range = /\sdata-show="([\d.]+)\s+([\d.]+)"/.exec(rest ?? '')
+    if (!close && range && !(used >= Number(range[1]) && used < Number(range[2]))) {
+      if ((name ?? '').toLowerCase() === 'g' && !self) skip = 1
+      continue
+    }
+    out += all
+  }
+  return out + template.slice(at)
+}
+
+/**
+ * Fills a design's template for the share used: any cut-out photos it places, the gauge, the coloured parts
+ * and the figure.
+ *
+ * @param designs - The person's designs, for the photos a template places by id.
+ */
+export function fromTemplate(d: { w: number; h: number; template: string }, used: number, designs?: ReadonlyMap<string, Design>): Art {
   const c = colourOf(used)
-  let body = d.template.replace(/<rect([^>]*?)data-gauge="(x|y)"([^>]*?)\/>/g, (_all, a: string, axis: string, b: string) => {
+  // the person's cut-out photos it places, the photo itself filling when data-fill="1"
+  let body = stagesOf(d.template, used).replace(/<g([^>]*?)data-photo="(\d+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.]+)"([^>]*?)\/?>(<\/g>)?/g, (_all, a: string, id: string, x: string, y: string, hh: string, b: string) => {
+    const p = designs?.get(id)
+    if (!p?.photo || !(Number(hh) > 0)) return ''
+    const k = Number(hh) / p.h
+    const attrs = `${a} ${b}`
+    const cut = /\sdata-fill="1"/.test(attrs) ? Math.round(p.h * (1 - used / 100)) : 0
+    const tintHex = /\sdata-tint="(#?[0-9a-fA-F]{6})"/.exec(attrs)?.[1]
+    const tone = /\sdata-tone="(light|dark|any)"/.exec(attrs)?.[1] ?? 'any'
+    return photoBody(p, Number(x), Number(y), k, cut, tintHex ? { hex: tintHex, tone, amount: used / 100 } : undefined)
+  })
+  body = body.replace(/<rect([^>]*?)data-gauge="(x|y)"([^>]*?)\/>/g, (_all, a: string, axis: string, b: string) => {
     const attrs = `${a} ${b}`
     const num = (k: string) => Number(new RegExp(`\\s${k}="([\\d.-]+)"`).exec(attrs)?.[1] ?? 0)
     const x = num('x'), y = num('y'), w = num('width'), h = num('height')
@@ -208,13 +418,21 @@ export function fromTemplate(d: { w: number; h: number; template: string }, used
  *
  * @param art - A sticker's `art`.
  * @param used - Share of the context used, 0 to 100.
- * @param designs - The person's designs, by id, for `custom:` stickers.
+ * @param designs - The person's designs and photos, by id, for `custom:` and `photo:` stickers.
+ * @param show - How a photo sticker shows the share used (see {@link SHOWS}).
  */
-export function artOf(art: string, used: number, designs?: ReadonlyMap<string, Design>): Art | undefined {
+export function artOf(art: string, used: number, designs?: ReadonlyMap<string, Design>, show?: string): Art | undefined {
   const u = Math.max(0, Math.min(100, Math.round(used)))
   if (art.startsWith('custom:')) {
     const d = designs?.get(art.slice(7))
-    return d ? fromTemplate(d, u) : undefined
+    return d?.template ? fromTemplate({ w: d.w, h: d.h, template: d.template }, u, designs) : undefined
+  }
+  if (art.startsWith('photo:')) {
+    const d = designs?.get(art.slice(6))
+    if (!d?.photo) return undefined
+    // the look designed with Claude for this photo, when it has one and the sticker shows it
+    if (show === 'look' && d.look) return fromTemplate(d.look, u, designs)
+    return photoArt(d, u, colourOf(u), show && SHOWS[show] && show !== 'look' ? show : 'fill')
   }
   const name = art === 'builtin:context' ? 'battery' : art.startsWith('context:') ? art.slice(8) : ''
   const style = STYLES[name]
@@ -224,6 +442,7 @@ export function artOf(art: string, used: number, designs?: ReadonlyMap<string, D
 /** The label of a sticker in the editor's list. */
 export function labelOf(art: string, designs?: ReadonlyMap<string, Design>): string {
   if (art.startsWith('custom:')) return designs?.get(art.slice(7))?.name ?? 'My sticker'
+  if (art.startsWith('photo:')) return designs?.get(art.slice(6))?.name ?? 'Photo'
   return STYLES[art === 'builtin:context' ? 'battery' : art.slice(8)]?.label ?? art
 }
 
@@ -236,7 +455,7 @@ export function labelOf(art: string, designs?: ReadonlyMap<string, Design>): str
 export function stickerGroup(stickers: readonly Sticker[], used: number, W: number, H: number, designs?: ReadonlyMap<string, Design>): string {
   let out = ''
   for (const s of stickers) {
-    const a = s.on ? artOf(s.art, used, designs) : undefined
+    const a = s.on ? artOf(s.art, used, designs, s.show) : undefined
     if (!a) continue
     // `size` is the sticker's longer side, so tall and wide ones of the same size look alike
     const k = (s.size * W) / Math.max(a.w, a.h)

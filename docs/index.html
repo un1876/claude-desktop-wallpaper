@@ -121,8 +121,9 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
     <div class="card"><h3>macOS and Windows</h3><p>Nothing extra to install. The photo is converted inside the plugin with WebAssembly, the same on both systems.</p></div>
     <div class="card"><h3>Easy on your computer</h3><p>Motion comes in short gusts and the picture rests in between, which cuts the app's CPU use with a moving wallpaper by about 40%.</p></div>
     <div class="card"><h3>Context stickers</h3><p>Stick a battery, ring or capsule anywhere on your wallpaper. It fills with the context your conversation has used, green to amber to red. Or design your own with Claude.</p></div>
+    <div class="card"><h3>Your photo as a sticker</h3><p>Cut the subject out of a photo (macOS 14+) and let it show the context. Select it and Claude (Opus 5.5) looks at the photo and designs from it: white petals that turn red as the context fills.</p></div>
     <div class="card"><h3>Motion on or off</h3><p>Each moving wallpaper has its own <strong>Motion on</strong> / <strong>Motion off</strong> button in the list. Off keeps the picture still; the motion stays saved.</p></div>
-    <div class="card"><h3>Stays on your computer</h3><p>Wallpapers are kept in <code>~/.claude/wallpapers</code>. Your photo is only sent to Claude when you ask it to analyze the picture.</p></div>
+    <div class="card"><h3>Stays on your computer</h3><p>Wallpapers are kept in <code>~/.claude/wallpapers</code>. Your photo is only sent to Claude when you ask it to analyze the picture, and a cut-out only when you design from it.</p></div>
   </div>
 
   <h2>How it works</h2>
@@ -143,6 +144,10 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
   <figure>
     <img src="v3-stickers.png" width="1264" height="790" loading="lazy" alt="Context stickers on a wallpaper: a battery, a ring and a capsule, each showing the context used">
     <figcaption><strong>4. Add context stickers</strong> (optional). Place them on the preview, resize or tilt them; they update as you chat.</figcaption>
+  </figure>
+  <figure>
+    <img src="v4-gerbera.png" width="1600" height="429" loading="lazy" alt="A gerbera sticker at 0, 25, 50, 75 and 100% of the context used: its white petals turn red">
+    <figcaption><strong>5. Design one from your photo</strong> (optional). Look: "Only the photo, no percentage". As it fills: "The white gerbera petals turn red". Why a gerbera? "cause I love Reze". (The gerbera is AI-generated.)</figcaption>
   </figure>
 
   <h2 id="install">Install</h2>

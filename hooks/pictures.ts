@@ -98,6 +98,58 @@ export function thumbnail(svg: string, cols = 64): string {
 }
 
 /**
+ * The part of a picture a window shows. The app fills the window with the picture and cuts off what
+ * overflows, evenly on both sides (`xMidYMid slice`).
+ *
+ * @param W - The picture's width, in any unit.
+ * @param H - The picture's height, in the same unit.
+ * @param aspect - The window's width over its height.
+ * @returns The part shown, in the picture's units.
+ */
+export function visiblePart(W: number, H: number, aspect: number): { x: number; y: number; w: number; h: number } {
+  if (!(aspect > 0) || !(W > 0) || !(H > 0)) return { x: 0, y: 0, w: W, h: H }
+  if (W / H > aspect) {
+    const w = H * aspect
+    return { x: (W - w) / 2, y: 0, w, h: H }
+  }
+  const h = W / aspect
+  return { x: 0, y: (H - h) / 2, w: W, h }
+}
+
+/**
+ * Cuts a small picture to what a window of this shape shows of it, so a preview matches the background.
+ * The result keeps a `viewBox="0 0 w h"` of whole numbers, as {@link withGlass} reads it.
+ *
+ * @param thumb - From {@link thumbnail}, one SVG with no nested ones.
+ * @param aspect - The window's width over its height.
+ */
+export function windowed(thumb: string, aspect: number): string {
+  const { W, H } = sizeOf(thumb)
+  const v = visiblePart(W, H, aspect)
+  const w = Math.max(1, Math.round(v.w)), h = Math.max(1, Math.round(v.h))
+  if (w === W && h === H) return thumb
+  const inner = thumb.slice(thumb.indexOf('>') + 1, thumb.lastIndexOf('</svg>'))
+  const dx = Math.round(((W - w) / 2) * 100) / 100, dy = Math.round(((H - h) / 2) * 100) / 100
+  // clipped to the window's part, for a viewer that would draw past the frame
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice"><defs><clipPath id="wc"><rect width="${w}" height="${h}"/></clipPath></defs><g clip-path="url(#wc)"><g transform="translate(${-dx} ${-dy})">${inner}</g></g></svg>`
+}
+
+/**
+ * Where a point of the window falls on the picture, for a sticker placed on a window-shaped preview.
+ *
+ * @param fx - Across the window, 0 to 1.
+ * @param fy - Down the window, 0 to 1.
+ * @param pictureAspect - The picture's width over its height.
+ * @param aspect - The window's width over its height.
+ * @returns The point as fractions of the whole picture, 0 to 1.
+ */
+export function onPicture(fx: number, fy: number, pictureAspect: number, aspect: number): { x: number; y: number } {
+  const v = visiblePart(pictureAspect, 1, aspect)
+  const clamp = (n: number) => Math.max(0, Math.min(1, n))
+  return { x: clamp((v.x + fx * v.w) / pictureAspect), y: clamp(v.y + fy * v.h) }
+}
+
+/**
  * Adds the app's chat glass to a preview, so blur and shade can be judged before saving.
  *
  * The middle 56% (where the conversation sits) is blurred and shaded, and a few bars stand in for text.

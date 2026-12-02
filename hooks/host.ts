@@ -73,6 +73,40 @@ export async function preparePhoto($: Api, photo: string, bmp: string, jpg: stri
   return undefined
 }
 
+/** Whether photos can be cut out here: macOS only, with its Vision framework (macOS 14 or later). */
+export const canCutOut = (): boolean => !windows
+
+/**
+ * Cuts the main subject out of a photo (bin/cutout.js, macOS Vision) and saves it as a BMP that keeps the
+ * transparency, at most `side` pixels on its long side.
+ *
+ * @param png - Where the full-size cut-out goes; `bmp` is made from it.
+ * @returns Why it failed, or `undefined`.
+ */
+export async function cutOut($: Api, photo: string, png: string, bmp: string, side: number): Promise<string | undefined> {
+  if (windows) return 'Cutting out a photo needs macOS.'
+  const run = await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/bin/cutout.js`, photo, png], { timeoutMs: 60000 })
+  if (run.exitCode !== 0) {
+    // osascript writes "…: execution error: Error: <message> (-2700)"
+    const said = /Error: ([^(\n]+)/.exec(run.stderr)?.[1]?.trim()
+    return said ?? 'The photo could not be cut out.'
+  }
+  return resizeCutOut($, png, bmp, side)
+}
+
+/**
+ * Makes the BMP of a cut-out again at another size.
+ *
+ * @returns Why it failed, or `undefined`.
+ */
+export async function resizeCutOut($: Api, png: string, bmp: string, side: number): Promise<string | undefined> {
+  const small = png.replace(/\.png$/, '') + '-small.png'
+  const a = await $.process.run(['sips', '-Z', String(side), png, '--out', small])
+  if (a.exitCode !== 0) return a.stderr.slice(0, 200)
+  const b = await $.process.run(['sips', '-s', 'format', 'bmp', small, '--out', bmp])
+  return b.exitCode === 0 ? undefined : b.stderr.slice(0, 200)
+}
+
 /**
  * Saves part of a BMP as a PNG at most 800 px on its long side, for Claude to look at.
  *
@@ -115,4 +149,29 @@ export async function trash($: Api, files: { path: string; name: string }[]): Pr
     return
   }
   for (const f of files) await $.process.run(['mv', '-f', f.path, `${home}/.Trash/${f.name}`])
+}
+
+/**
+ * Keeps a cut-out as the image Claude looks at when designing from it: a PNG at most 800 px on its long side.
+ *
+ * @returns Why it failed, or `undefined`.
+ */
+export async function keepReference($: Api, cutPng: string, png: string): Promise<string | undefined> {
+  if (windows) return 'Reference images need macOS.'
+  const r = await $.process.run(['sips', '-Z', '800', cutPng, '--out', png])
+  return r.exitCode === 0 ? undefined : r.stderr.slice(0, 200)
+}
+
+/**
+ * Turns a BMP given as base64 text into a PNG (macOS), for a photo whose cut-out image was not kept.
+ *
+ * @returns Why it failed, or `undefined`.
+ */
+export async function pngFromBmp($: Api, base64: string, work: string, png: string): Promise<string | undefined> {
+  if (windows) return 'Reference images need macOS.'
+  await $.fs.write(`${work}/reference.b64`, base64)
+  const a = await $.process.run(['base64', '-D', '-i', `${work}/reference.b64`, '-o', `${work}/reference.bmp`])
+  if (a.exitCode !== 0) return a.stderr.slice(0, 200)
+  const b = await $.process.run(['sips', '-s', 'format', 'png', `${work}/reference.bmp`, '--out', png])
+  return b.exitCode === 0 ? undefined : b.stderr.slice(0, 200)
 }

@@ -128,6 +128,21 @@ export async function copyFile($: Api, from: string, to: string): Promise<void> 
   else await $.process.run(['cp', '-f', from, to])
 }
 
+/**
+ * The Claude app's window, in points (macOS): the frontmost one large enough to be the main window. The app
+ * fills this whole window with the background, and reports no size of it to plugins.
+ */
+export async function windowSize($: Api): Promise<{ w: number; h: number } | undefined> {
+  if (windows) return undefined
+  const script = `ObjC.import("CoreGraphics")
+const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)))
+const w = all.find(w => w.kCGWindowOwnerName === "Claude" && w.kCGWindowLayer === 0 && w.kCGWindowBounds.Height > 400)
+w ? w.kCGWindowBounds.Width + " " + w.kCGWindowBounds.Height : ""`
+  const run = await $.process.run(['osascript', '-l', 'JavaScript', '-e', script], { timeoutMs: 5000 })
+  const m = /^(\d+)\S* (\d+)/.exec(run.stdout.trim())
+  return run.exitCode === 0 && m ? { w: Number(m[1]), h: Number(m[2]) } : undefined
+}
+
 /** Makes sure a folder exists. */
 export async function ensureFolder($: Api, dir: string): Promise<void> {
   if (windows) {

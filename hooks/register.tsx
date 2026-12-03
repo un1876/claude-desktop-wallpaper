@@ -1,10 +1,10 @@
 import type { Register, ThemeSetArgs } from 'claude-code'
 import { convertPhoto, cropOf, overviewOf, type Converted, type Frame } from './convert'
-import { canCutOut, canMakeWallpapers, copyFile, cropToPng, cutOut, ensureFolder, homeDir, hostInit, keepReference, pickPhoto, pngFromBmp, preparePhoto, resizeCutOut, trash } from './host'
+import { canCutOut, canMakeWallpapers, copyFile, cropToPng, cutOut, ensureFolder, homeDir, hostInit, keepReference, pickPhoto, pngFromBmp, preparePhoto, resizeCutOut, trash, windowSize } from './host'
 import { bmpOfPhoto, charsOf, fromBase64, photoFromPixels, readBmp, toBase64, type PhotoPaths } from './photo-sticker'
 import { DESIGN_AGENT, designContext, DESIGN_SYSTEM, unknownPhoto } from './design-chat'
 import { cycleMsOf, DEFAULT_QUALITY, GUST_MS, nextGust, restOf, sizeOf, withMotion, type Effect, type Region } from './motion'
-import { layersOf, MAX_CHARS, onPicture, problemWith, thumbnail, thumbs, windowed, withGlass } from './pictures'
+import { layersOf, MAX_CHARS, partOf, problemWith, sectionPart, thumbnail, thumbs, withGlass, type Shown } from './pictures'
 import { artOf, dress, figure, fromTemplate, labelOf, readDesign, roomFor, SHOWS, STYLES, stickerGroup, type Art, type Design, type Sticker } from './stickers'
 
 // Your own photo behind the conversation in the Claude desktop app, still or moving.
@@ -20,6 +20,8 @@ import { artOf, dress, figure, fromTemplate, labelOf, readDesign, roomFor, SHOWS
 // one layer (see pictures.ts for the limits and motion.ts for why motion comes in gusts).
 
 const SCENE = 'wallpaper'
+// the session list's width in points
+const LIST_PT = 259
 // how many times taller than wide a cell of the desktop's panel is (its code font's line height over its
 // advance); found from where a placed sticker landed against the pointer: 2 put it above the pointer and
 // 2.5 below it
@@ -95,8 +97,8 @@ type Edit = {
   stickers?: Sticker[]
   picked?: string
   stickerRev?: number
-  /** The window shape (width over height) the preview was last drawn in, which a place on it is read in. */
-  viewAspect?: number
+  /** The app's window when the editor opened, in points; null when it can't be measured. */
+  win?: { w: number; h: number } | null
   /** Characters the last conversion left for stickers. */
   stickerRoom?: number
   /** The chat that designs a sticker with Claude, the design it wrote last, and the text in its box. */
@@ -615,12 +617,14 @@ async function draftSuggestion($: Api, e: Edit): Promise<void> {
 }
 
 // shows the editor's picture with its motion on the real background before it is saved; what was there
-// before comes back on Back or Cancel
+// before comes back on Back or Cancel. Its stickers stay as they were last saved: changes to them show in the
+// editor's preview alone, since the side panel covers part of the background while the editor is open
 let beforePreview: string | undefined
 async function previewEdit($: Api, e: Edit, quiet = false): Promise<void> {
   if (!e.result) return
   const still = e.result.svg.replace(/^<svg /, `<svg data-glass="${e.gblur} ${e.gop}" `)
-  const svg = dressed(e.moving && e.effects?.length ? withMotion(still, e.effects, e.quality) : still, e.stickers)
+  const saved = e.entryId ? (await listEntries($, homeDir())).find(x => x.id === e.entryId)?.stickers : undefined
+  const svg = dressed(e.moving && e.effects?.length ? withMotion(still, e.effects, e.quality) : still, saved)
   const log = (e.chat ??= [])
   if (problemWith(svg)) {
     log.push({ who: 'claude', text: `That does not fit (${svg.length.toLocaleString('en-US')} of ${MAX_CHARS.toLocaleString('en-US')} characters). Ask for fewer effects or smaller areas, or turn a sticker off.` })
@@ -711,12 +715,18 @@ async function saveEntry($: Api, home: string, entry: Entry, svg?: string): Prom
 }
 
 // the whole-photo map with the frame outlined and the rest dimmed
+// the part of the picture that shows in the conversation with nothing else open: what the rectangle on the
+// whole photo marks and what "How it will look" draws
+function sectionOf(e: Edit): Shown {
+  return e.win ? sectionPart(e.frame.aspect, e.win, LIST_PT) : { x: 0, y: 0, w: 1, h: 1 }
+}
+
 function mapWithFrame(e: Edit): string | undefined {
   if (!e.overview || !e.srcW) return undefined
   const m = /viewBox="0 0 (\d+) (\d+)"/.exec(e.overview)
   const W = Number(m?.[1] ?? 160), H = Number(m?.[2] ?? 100)
-  const c = cropOf({ width: e.srcW, height: e.srcH, rgba: new Uint8Array(0) }, e.frame)
-  const x = (c.sx / e.srcW) * W, y = (c.sy / e.srcH) * H, w = (c.sw / e.srcW) * W, h = (c.sh / e.srcH) * H
+  const b = frameBox(e)
+  const x = b.x * W, y = b.y * H, w = b.w * W, h = b.h * H
   const f = (n: number) => n.toFixed(1)
   const end = e.overview.lastIndexOf('</svg>')
   return e.overview.slice(0, end) +
@@ -724,10 +734,11 @@ function mapWithFrame(e: Edit): string | undefined {
     `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="none" stroke="#fff" stroke-width="1"/>` + e.overview.slice(end)
 }
 
-// the frame in fractions of the whole photo, for the drag area
+// the part that will show, in fractions of the whole photo
 function frameBox(e: Edit): { x: number; y: number; w: number; h: number } {
   const c = cropOf({ width: e.srcW, height: e.srcH, rgba: new Uint8Array(0) }, e.frame)
-  return { x: c.sx / e.srcW, y: c.sy / e.srcH, w: c.sw / e.srcW, h: c.sh / e.srcH }
+  const s = sectionOf(e)
+  return { x: (c.sx + s.x * c.sw) / e.srcW, y: (c.sy + s.y * c.sh) / e.srcH, w: (s.w * c.sw) / e.srcW, h: (s.h * c.sh) / e.srcH }
 }
 
 // moves a saved photo or design to the Trash (with the image kept for designing from it) and takes its
@@ -871,18 +882,20 @@ async function drawPane($: Api, e: any): Promise<any> {
     const opt = (pairs: [string, string][]) => pairs.map(([value, label]) => ({ value, label }))
     // the preview with its stickers, sized in cells to the picture's shape (see CELL_TALL)
     const picked = e2?.stickers?.find(s => s.id === e2.picked)
-    // ...shaped as the window the background fills, which cuts off the picture's overflowing sides; with no
-    // window size known yet it falls back to the picture's own shape
     const pictureAspect = e2?.result ? e2.result.width / Math.max(1, e2.result.height) : 1.6
-    // the preview shows the whole picture at its own shape (the Aspect ratio), not cut to the window's shape
-    const viewAspect = pictureAspect
-    if (e2) e2.viewAspect = viewAspect
+    // the preview is the conversation with nothing else open, whatever is open now: the window is measured once,
+    // when the editor opens, so it keeps still while this panel is resized
+    if (e2 && e2.win === undefined) e2.win = (await windowSize($).catch(() => undefined)) ?? null
+    const part = e2 ? sectionOf(e2) : { x: 0, y: 0, w: 1, h: 1 }
+    const viewAspect = (pictureAspect * part.w) / part.h
+    // the chat's column, about 770 points wide, in the middle
+    const chatW = e2?.win ? Math.min(0.96, 770 / (e2.win.w - LIST_PT)) : 0.56
     const pw = Math.min(half, 64)
     const ph = e2?.result ? Math.max(4, Math.round(pw / viewAspect / CELL_TALL)) : 8
-    const previewSvg = e2?.preview ? withGlass(windowed(dressed(e2.preview, e2.stickers), viewAspect), e2.gblur, e2.gop) : undefined
-    // every change to the stickers shows on the real background at once (not saved until Save)
+    const previewSvg = e2?.preview ? withGlass(partOf(dressed(e2.preview, e2.stickers), part), e2.gblur, e2.gop, { x: (1 - chatW) / 2, w: chatW }) : undefined
+    // a change to the stickers shows in the preview; the background takes it on Save
     const stickerPress = (f: () => void | Promise<void>, refitAfter = false) => async () => {
-      if (edit) { await f(); if (refitAfter) await refit($, edit); await previewEdit($, edit, true) }
+      if (edit) { await f(); if (refitAfter) await refit($, edit) }
       redraw($)
     }
     const editor = e2 ? (
@@ -1005,7 +1018,6 @@ async function drawPane($: Api, e: any): Promise<any> {
             }} />
             <Input key={`design-change-${(e2.designChat ?? []).length}`} label="As it fills" rows={2} placeholder="e.g. fills left to right, red past 80%" value={e2.designChange ?? ''} submitLabel={e2.designThinking ? 'Designing…' : 'Send'} onInput={(v: string) => { e2.designChange = v }} onSubmit={async (v: string) => { e2.designChange = v; await sendDesignBoxes($, e2) }} />
           </Box>
-          {e2.stickers?.some(st => st.on) ? <Button key="show-stickers" onPress={async () => { await previewEdit($, e2) }}>Show on the background</Button> : null}
         </Box>
         {e2.moving ? (
           <Box flexDirection="column" gap={1}>
@@ -1272,18 +1284,15 @@ export const register: Register = on => {
     }
     const st = ed.stickers?.find(x => x.id === ed.picked)
     if (d.kind === 'place' && st && typeof d.fx === 'number' && typeof d.fy === 'number') {
-      // the preview shows the window's part of the picture; a sticker is kept where that lands on the picture
-      const pictureAspect = ed.result ? ed.result.width / Math.max(1, ed.result.height) : 1.6
-      const at = onPicture(d.fx, d.fy, pictureAspect, ed.viewAspect ?? pictureAspect)
-      st.x = Math.round(at.x * 1000) / 1000
-      st.y = Math.round(at.y * 1000) / 1000
+      // the preview shows part of the picture; a sticker is kept where that lands on the whole picture
+      const part = sectionOf(ed)
+      st.x = Math.round((part.x + d.fx * part.w) * 1000) / 1000
+      st.y = Math.round((part.y + d.fy * part.h) * 1000) / 1000
       ed.stickerRev = (ed.stickerRev ?? 0) + 1
-      if (d.final) await previewEdit($, ed, true)
     } else if (d.kind === 'slider' && typeof d.value === 'number' && (d.name === 'ssize' || d.name === 'stilt')) {
       if (st && d.name === 'ssize') st.size = Math.round(d.value * 1000) / 1000
       if (st && d.name === 'stilt') st.tilt = Math.round(d.value)
       ed.stickerRev = (ed.stickerRev ?? 0) + 1
-      if (d.final) await previewEdit($, ed, true)
     } else if (d.kind === 'slider' && typeof d.value === 'number' && d.name === 'mq') {
       ed.quality = Math.round(d.value)
       if (d.final) await previewEdit($, ed, true)
@@ -1297,7 +1306,9 @@ export const register: Register = on => {
     } else if (d.kind === 'drag' || d.kind === 'point') {
       const c = cropOf({ width: ed.srcW, height: ed.srcH, rgba: new Uint8Array(0) }, ed.frame)
       if (d.kind === 'point' && typeof d.fx === 'number' && typeof d.fy === 'number') {
-        const sx = d.fx * ed.srcW - c.sw / 2, sy = d.fy * ed.srcH - c.sh / 2
+        // the middle of the part that shows goes where the click was
+        const s = sectionOf(ed)
+        const sx = d.fx * ed.srcW - (s.x + s.w / 2) * c.sw, sy = d.fy * ed.srcH - (s.y + s.h / 2) * c.sh
         ed.frame = { ...ed.frame, panX: ((ed.srcW - c.sw) / 2 - sx) / c.sw, panY: ((ed.srcH - c.sh) / 2 - sy) / c.sh }
       } else {
         ed.frame = { ...ed.frame, panX: ed.frame.panX - ((d.dfx ?? 0) * ed.srcW) / c.sw, panY: ed.frame.panY - ((d.dfy ?? 0) * ed.srcH) / c.sh }

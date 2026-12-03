@@ -116,37 +116,36 @@ export function visiblePart(W: number, H: number, aspect: number): { x: number; 
   return { x: 0, y: (H - h) / 2, w: W, h }
 }
 
+/** A part of a picture, in fractions of its width and height from the top-left. */
+export type Shown = { x: number; y: number; w: number; h: number }
+
 /**
- * Cuts a small picture to what a window of this shape shows of it, so a preview matches the background.
- * The result keeps a `viewBox="0 0 w h"` of whole numbers, as {@link withGlass} reads it.
+ * The part of a picture that shows in the conversation with no side panel open. The app fills its whole
+ * window with the picture, and the session list on the left always covers some of it.
  *
- * @param thumb - From {@link thumbnail}, one SVG with no nested ones.
- * @param aspect - The window's width over its height.
+ * @param aspect - The picture's width over its height.
+ * @param win - The app's window, in points.
+ * @param list - The session list's width, in points.
  */
-export function windowed(thumb: string, aspect: number): string {
-  const { W, H } = sizeOf(thumb)
-  const v = visiblePart(W, H, aspect)
-  const w = Math.max(1, Math.round(v.w)), h = Math.max(1, Math.round(v.h))
-  if (w === W && h === H) return thumb
-  const inner = thumb.slice(thumb.indexOf('>') + 1, thumb.lastIndexOf('</svg>'))
-  const dx = Math.round(((W - w) / 2) * 100) / 100, dy = Math.round(((H - h) / 2) * 100) / 100
-  // clipped to the window's part, for a viewer that would draw past the frame
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice"><defs><clipPath id="wc"><rect width="${w}" height="${h}"/></clipPath></defs><g clip-path="url(#wc)"><g transform="translate(${-dx} ${-dy})">${inner}</g></g></svg>`
+export function sectionPart(aspect: number, win: { w: number; h: number }, list: number): Shown {
+  const v = visiblePart(aspect, 1, win.w / win.h)
+  const left = Math.min(0.5, list / win.w)
+  return { x: (v.x + v.w * left) / aspect, y: v.y, w: (v.w * (1 - left)) / aspect, h: v.h }
 }
 
 /**
- * Where a point of the window falls on the picture, for a sticker placed on a window-shaped preview.
+ * Cuts a small picture to one part of it. The result keeps a `viewBox="0 0 w h"` of whole numbers, as
+ * {@link withGlass} reads it.
  *
- * @param fx - Across the window, 0 to 1.
- * @param fy - Down the window, 0 to 1.
- * @param pictureAspect - The picture's width over its height.
- * @param aspect - The window's width over its height.
- * @returns The point as fractions of the whole picture, 0 to 1.
+ * @param thumb - From {@link thumbnail}, one SVG with no nested ones.
  */
-export function onPicture(fx: number, fy: number, pictureAspect: number, aspect: number): { x: number; y: number } {
-  const v = visiblePart(pictureAspect, 1, aspect)
-  const clamp = (n: number) => Math.max(0, Math.min(1, n))
-  return { x: clamp((v.x + fx * v.w) / pictureAspect), y: clamp(v.y + fy * v.h) }
+export function partOf(thumb: string, part: Shown): string {
+  const { W, H } = sizeOf(thumb)
+  const w = Math.max(1, Math.round(W * part.w)), h = Math.max(1, Math.round(H * part.h))
+  if (w === W && h === H) return thumb
+  const inner = thumb.slice(thumb.indexOf('>') + 1, thumb.lastIndexOf('</svg>'))
+  // clipped to the part, for a viewer that would draw past the frame
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice"><defs><clipPath id="wc"><rect width="${w}" height="${h}"/></clipPath></defs><g clip-path="url(#wc)"><g transform="translate(${(-W * part.x).toFixed(2)} ${(-H * part.y).toFixed(2)})">${inner}</g></g></svg>`
 }
 
 /**
@@ -157,12 +156,13 @@ export function onPicture(fx: number, fy: number, pictureAspect: number, aspect:
  * @param thumb - A thumbnail from {@link thumbnail}.
  * @param blur - Blur behind the chat, in pixels of the app window.
  * @param shade - Opacity of the dark layer behind the chat, 0 to 1.
+ * @param chat - Where the chat's column is, in fractions of the picture's width.
  */
-export function withGlass(thumb: string, blur: number, shade: number): string {
+export function withGlass(thumb: string, blur: number, shade: number, chat: { x: number; w: number } = { x: 0.22, w: 0.56 }): string {
   const m = /viewBox="0 0 (\d+) (\d+)"/.exec(thumb)
   const cols = Number(m?.[1] ?? 192), rows = Number(m?.[2] ?? 120)
   const inner = thumb.slice(thumb.indexOf('>') + 1, thumb.lastIndexOf('</svg>'))
-  const x = cols * 0.22, w = cols * 0.56
+  const x = cols * chat.x, w = cols * chat.w
   // the blur is given in app pixels; the app window is about 2000 px wide
   const sd = (blur * cols) / 2000
   const bar = (bx: number, by: number, bw: number, c: string) => `<rect x="${(x + w * bx).toFixed(1)}" y="${(rows * by).toFixed(1)}" width="${(w * bw).toFixed(1)}" height="${(rows * 0.025).toFixed(1)}" rx=".6" fill="${c}"/>`

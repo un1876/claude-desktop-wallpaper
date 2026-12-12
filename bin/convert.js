@@ -1,21 +1,26 @@
-// Runs bin/convert.wasm with the JavaScript engine that comes with macOS (jsc), outside Claude Code.
+// Runs bin/convert.wasm outside Claude Code, where it runs at native speed.
 //
-// Inside Claude Code 2.1.345 the plugin's WebAssembly runs about 23 times slower than here: one conversion took
-// about 40 seconds, past the 10 seconds a plugin's handler may run, and the app unloaded the plugin before the
-// editor opened (12-12). Here it takes about a second. host.ts convertOutside runs this in a sandbox that may
-// read only this folder and the photo, write nothing and reach no network.
+// Inside Claude Code 2.1.345 the plugin's WebAssembly runs about 23 times slower than outside it on macOS, and
+// slower still on Windows: one conversion ran past the 10 seconds a plugin's handler may run, and the engine
+// unloaded the plugin before the editor opened (12-12). host.ts convertOutside runs this file:
+//   macOS:   with the JavaScript engine that comes with macOS (jsc), in a sandbox that may read only this folder
+//            and the photo, write nothing and reach no network: jsc convert.js -- '<job as JSON>'
+//   Windows: in Microsoft Edge with no window, loaded by bin/convert.html, which gives it the same readFile and
+//            print the jsc shell has
 //
-// Usage: jsc convert.js -- '<job as JSON>'
-//   { wasm, bmp, op: 'overview', width }                      → { svg }
-//   { wasm, bmp, op: 'convert', frame, moving, room? }        → { info, result? }  (as convert.ts convertPhoto)
+// The job: { wasm, bmp, op: 'overview', width }                → { svg }
+//          { wasm, bmp, op: 'convert', frame, moving, room? }  → { info, result? }  (as convert.ts convertPhoto)
 // Prints one line of JSON; a failure prints { error }.
 
-const job = JSON.parse(arguments[0])
+// convert.html sets JOB; jsc passes the job as its one argument
+const job = JSON.parse(typeof JOB === 'string' ? JOB : arguments[0])
 const t0 = Date.now()
 
 function open() {
-  const module = new WebAssembly.Module(readFile(job.wasm, 'binary'))
-  const x = new WebAssembly.Instance(module, { env: { abort() { throw new Error('the converter stopped') } } }).exports
+  // a browser compiles a module this size only asynchronously, so convert.html hands over the instance it made
+  const x = typeof WASM_EXPORTS === 'object'
+    ? WASM_EXPORTS
+    : new WebAssembly.Instance(new WebAssembly.Module(readFile(job.wasm, 'binary')), { env: { abort() { throw new Error('the converter stopped') } } }).exports
   const bmp = readFile(job.bmp, 'binary')
   // the converter takes the BMP as base64 text, written straight into its memory
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'

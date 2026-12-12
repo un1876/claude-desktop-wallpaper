@@ -163,19 +163,22 @@ export async function runIsolated($: Api, script: string, work: string): Promise
 }
 
 /**
- * Runs bin/convert.wasm outside Claude Code with the JavaScript engine that comes with macOS (bin/convert.js):
- * inside Claude Code 2.1.345 the plugin's WebAssembly ran about 23 times slower, so one conversion outran the
- * time a handler may take and the app unloaded the plugin (12-12). The run may read only the plugin's bin
- * folder and the photo, writes nothing, reaches no network and is stopped after 60 seconds.
+ * Runs bin/convert.wasm outside Claude Code (bin/convert.js): inside Claude Code 2.1.345 the plugin's
+ * WebAssembly ran about 23 times slower on macOS and slower still on Windows, so one conversion outran the time a
+ * handler may take and the engine unloaded the plugin (12-12).
+ *
+ * On macOS it runs in the JavaScript engine that comes with macOS (jsc), which may read only the plugin's bin
+ * folder and the photo, writes nothing, reaches no network and is stopped after 60 seconds. On Windows it runs in
+ * Microsoft Edge with no window (bin/convert.html), which every Windows 10 and 11 has, with a profile of its own
+ * under the work folder; the page reads only the files the job names.
  *
  * @param job - What bin/convert.js takes, without `wasm`.
- * @returns What it printed, parsed; `{ error }` if it failed; `undefined` on Windows, where the converter runs
- *   inside Claude Code as before.
+ * @returns What it printed, parsed, or `{ error }` if it failed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function convertOutside($: Api, job: Record<string, unknown> & { bmp: string }): Promise<any> {
-  if (windows) return undefined
-  const bin = `${$.plugin.root}/bin`
+  const bin = `${String($.plugin.root).replace(/\\/g, '/')}/bin`
+  if (windows) return convertInEdge($, bin, job)
   const q = (p: string) => JSON.stringify(p)
   const profile = '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)' +
     '(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/etc"))' +
@@ -186,6 +189,50 @@ export async function convertOutside($: Api, job: Record<string, unknown> & { bm
     return JSON.parse(run.stdout)
   } catch {
     return { error: `The converter failed: ${(run.stderr || run.stdout).slice(0, 200) || `exit ${run.exitCode}`}` }
+  }
+}
+
+// Microsoft Edge, where Windows installs it; null once looked for and not found
+let edgePath: string | null | undefined
+async function findEdge($: Api): Promise<string | undefined> {
+  if (edgePath !== undefined) return edgePath ?? undefined
+  // each name literal: the engine lists the variables a plugin reads
+  const bases = [await $.env.get('ProgramFiles(x86)'), await $.env.get('ProgramFiles'), await $.env.get('LOCALAPPDATA')] as (string | undefined)[]
+  for (const base of bases) {
+    const path = base ? `${base.replace(/\\/g, '/')}/Microsoft/Edge/Application/msedge.exe` : ''
+    if (path && (await $.fs.exists(path))) return (edgePath = path)
+  }
+  edgePath = null
+  return undefined
+}
+
+// a local path as a file URL: C:/Users/a b/x → file:///C:/Users/a%20b/x
+function fileUrl(path: string): string {
+  const parts = path.replace(/\\/g, '/').replace(/^\/+/, '').split('/')
+  return 'file:///' + parts.map((p, i) => (i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join('/')
+}
+
+// bin/convert.html in Edge with no window: dump-dom prints the page once the conversion has written its result
+// into it (--virtual-time-budget lets the page's asynchronous start finish first). Measured on Windows 12-13:
+// about 3 s in all, Edge's start included
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function convertInEdge($: Api, bin: string, job: Record<string, unknown>): Promise<any> {
+  const edge = await findEdge($)
+  if (!edge) return { error: 'Making a wallpaper on Windows needs Microsoft Edge, which was not found.' }
+  const url = `${fileUrl(`${bin}/convert.html`)}?job=${encodeURIComponent(JSON.stringify({ ...job, wasm: `${bin}/convert.wasm` }))}`
+  const started = Date.now()
+  // msedge.exe returns before the page is done, so bin/photo.ps1 starts it and waits (its `edge` command)
+  const work = `${home}/.claude/wallpapers/.work`
+  const run = await ps($, ['edge', edge.replace(/\//g, '\\'), `${work}/edge`, url, `${work}/edge-out.html`], 90000).catch(() => undefined)
+  if (!run) return { error: 'The converter took too long.' }
+  const m = /<script type="application\/json" id="out">([\s\S]*?)<\/script>/.exec(run.stdout)
+  try {
+    const out = JSON.parse(m?.[1] ?? '')
+    // the page's own clock runs on virtual time, so the time shown is measured here
+    if (out.info) out.info.ms = Date.now() - started
+    return out
+  } catch {
+    return { error: `The converter failed in Edge: ${(run.stderr || run.stdout).slice(0, 200) || `exit ${run.exitCode}`}` }
   }
 }
 

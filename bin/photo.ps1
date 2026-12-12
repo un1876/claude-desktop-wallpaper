@@ -7,6 +7,7 @@
 #   photo.ps1 crop <in.bmp> <out.png> <x> <y> <w> <h>   that part of the picture, at most 800 px on its long side
 #   photo.ps1 copy <from> <to>
 #   photo.ps1 trash <file>...                   moves files to the Recycle Bin
+#   photo.ps1 edge <msedge.exe> <profile> <url> <out.html>   prints the page Edge renders with no window
 $ErrorActionPreference = 'Stop'
 # file names with non-ASCII characters reach the plugin intact
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -97,6 +98,17 @@ switch ($cmd) {
         [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile((Resolve-Path -LiteralPath $f).Path, 'OnlyErrorDialogs', 'SendToRecycleBin')
       }
     }
+  }
+  'edge' {
+    # Edge with no window, for bin/convert.html: msedge.exe hands off to another process and returns at once, so
+    # it is started here and waited for, its page written to a file (12-13, measured by the Windows session)
+    $argsLine = '--headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --disable-sync ' +
+      "`"--user-data-dir=$($a[2])`" --allow-file-access-from-files --virtual-time-budget=60000 --dump-dom `"$($a[3])`""
+    Ensure-Folder $a[4]
+    $p = Start-Process -FilePath $a[1] -ArgumentList $argsLine -NoNewWindow -Wait -PassThru `
+      -RedirectStandardOutput $a[4] -RedirectStandardError ($a[4] + '.err')
+    if (Test-Path -LiteralPath $a[4]) { [Console]::Out.Write([System.IO.File]::ReadAllText($a[4], [System.Text.Encoding]::UTF8)) }
+    if ($p.ExitCode -ne 0) { exit $p.ExitCode }
   }
   default { Write-Error "unknown command: $cmd"; exit 2 }
 }

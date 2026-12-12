@@ -98,7 +98,7 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
     <div class="card"><h3>내 사진을 배경으로</h3><p>어떤 사진이든 Claude 데스크톱 앱 Code 탭의 대화 뒤 배경이 됩니다.</p></div>
     <div class="card"><h3>앱 안의 패널</h3><p><code>/wallpaper</code>를 입력하면 앱을 떠나지 않고 배경을 고르고, 만들고, 고치고, 지울 수 있습니다.</p></div>
     <div class="card"><h3>움직이는 배경</h3><p>Claude가 사진을 보고 움직임을 함께 정합니다. 흔들리는 꽃과 머리카락, 반짝이는 물빛, 흐르는 안개, 깜빡이는 불빛.</p></div>
-    <div class="card"><h3>macOS와 Windows</h3><p>따로 설치할 것이 없습니다. 사진 변환은 플러그인 안의 WebAssembly에서 두 시스템 모두 같게 돌아갑니다.</p></div>
+    <div class="card"><h3>macOS와 Windows</h3><p>따로 설치할 것이 없습니다. 사진 변환은 시스템에 이미 있는 것으로 합니다. macOS는 기본 JavaScript 엔진, Windows는 창 없이 띄운 Microsoft Edge. 변환기는 같아서 결과도 같습니다.</p></div>
     <div class="card"><h3>컴퓨터 부담 줄임</h3><p>짧은 바람이 불 때만 움직이고 그 사이에는 쉬어서, 움직이는 배경일 때 앱 CPU 사용을 약 40% 줄였습니다.</p></div>
     <div class="card"><h3>컨텍스트 스티커</h3><p>배터리·링·캡슐 스티커를 배경 원하는 곳에 붙입니다. 대화가 쓴 컨텍스트만큼 차오르고 초록·주황·빨강으로 바뀝니다. Claude와 직접 디자인할 수도 있습니다.</p></div>
     <div class="card"><h3>내 사진으로 스티커</h3><p>사진에서 주인공을 오려 내(macOS 14 이상) 컨텍스트를 보여 주게 합니다. 선택해 두면 Claude(Opus 5.5)가 그 사진을 직접 보고 디자인합니다. 예: 컨텍스트가 찰수록 흰 꽃잎이 빨갛게 물듦.</p></div>
@@ -110,7 +110,7 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
   <div class="steps">
     <figure>
       <img src="../v2-edit.gif" width="620" height="1080" loading="lazy" alt="편집 화면: 사진 전체에서 상자를 끌고, 확대하고, 어둡기와 채팅 뒤 유리를 바꾸는 모습">
-      <figcaption><strong>1. 배경 만들기.</strong> 사진을 고르고, 상자를 끌어 영역을 정하고, 확대·어둡기·채팅 뒤 유리를 맞춥니다.</figcaption>
+      <figcaption><strong>1. 배경 만들기.</strong> 사진을 고르고, 확대한 뒤 상자를 끌어 영역을 정하고(파란 띠는 세션 목록에 가려지는 부분), 어둡기·채팅 뒤 유리를 맞춥니다.</figcaption>
     </figure>
     <figure>
       <img src="../v2-analyze.gif" width="620" height="1080" loading="lazy" alt="사진 분석: Claude가 사진을 부분별로 설명하고 움직임을 추천하는 모습">

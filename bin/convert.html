@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>convert</title>
+<!-- Runs bin/convert.js in Microsoft Edge with no window, for host.ts convertOutside on Windows:
+     msedge --headless --allow-file-access-from-files --virtual-time-budget=60000 --dump-dom "file:///…/convert.html?job=<job>"
+     The result is written into the element below, which dump-dom prints with the page. -->
+<script type="application/json" id="out"></script>
+<script>
+  var JOB = decodeURIComponent(location.search.replace(/^\?job=/, ''))
+  // a local path as a file URL: C:/Users/a b/x.bmp → file:///C:/Users/a%20b/x.bmp
+  function fileUrl(path) {
+    var parts = String(path).replace(/\\/g, '/').replace(/^\/+/, '').split('/')
+    return 'file:///' + parts.map(function (p, i) { return i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p) }).join('/')
+  }
+  // what the jsc shell gives convert.js: readFile(path, 'binary') as bytes, and print(text)
+  function readFile(path) {
+    var x = new XMLHttpRequest()
+    x.open('GET', fileUrl(path), false)
+    x.overrideMimeType('text/plain; charset=x-user-defined')
+    x.send()
+    if (x.status !== 0 && x.status !== 200) throw new Error('Could not open file: ' + path)
+    var text = x.responseText, bytes = new Uint8Array(text.length)
+    for (var i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 255
+    return bytes
+  }
+  // "</" is written as "<\/" so the JSON cannot end the element it is printed in
+  window.print = function (text) { document.getElementById('out').textContent = String(text).replace(/<\//g, '<\\/') }
+</script>
+<script>
+  // a browser compiles and starts a module this size only asynchronously (dump-dom waits for it with
+  // --virtual-time-budget); convert.js then runs on the instance made here
+  var WASM_EXPORTS
+  WebAssembly.instantiate(readFile(JSON.parse(JOB).wasm), { env: { abort: function () { throw new Error('the converter stopped') } } })
+    .then(function (made) {
+      WASM_EXPORTS = made.instance.exports
+      var s = document.createElement('script')
+      s.src = 'convert.js'
+      document.body.appendChild(s)
+    })
+    .catch(function (err) { print(JSON.stringify({ error: String(err && err.message || err) })) })
+</script>

@@ -20,7 +20,7 @@ Then open a new session in the Code tab and type `/wallpaper`. `/wallpaper-off` 
 
 ## Make a wallpaper
 
-1. **+ New wallpaper**, choose a photo, and drag the frame to the part you want.
+1. **+ New wallpaper**, choose a photo, raise **Zoom**, and drag the frame to the part you want. The blue strip is the part under the session list.
 2. For motion, turn **Motion** on and press **Analyze the photo**. Tell Claude how it should move, and try it on the background.
 3. **Save and use**.
 
@@ -46,7 +46,7 @@ With no photo sticker selected, Claude designs from your words alone.
 
 ## Good to know
 
-- Works on macOS and Windows, in the desktop app only. Cutting out photos needs macOS.
+- Works in the desktop app on macOS and Windows, nothing extra to install: the photo is converted with what the system already has (its JavaScript engine on macOS, Microsoft Edge with no window on Windows). Cutting out photos and drawing programs need macOS.
 - The photo is redrawn as runs of colour, so it looks less sharp than the original.
 - Only small things move: hair, flowers, water, light. **Motion quality** trades smoothness for CPU.
 - Each session shows its own percentage.

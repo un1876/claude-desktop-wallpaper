@@ -90,8 +90,9 @@ export type ConvertInfo = { panX: number; panY: number; srcW: number; srcH: numb
  * Converts the framed part of a photo into the largest runs-of-colour SVG that fits the app's limits.
  *
  * For each colour count (40, 32, 24, 16) the widest output width whose SVG fits is found by a short
- * binary search between 240 and 1920 px. A clearly wider result (20% or more) is preferred over more
- * colours, and the search stops once a result is at least 960 px wide.
+ * binary search between 240 and 1920 px. Between 40 and 32 colours a clearly wider result (20% or more) is
+ * preferred; 24 and 16 are tried only when not even 32 colours fit, since fewer turn skin and fabric into flat
+ * patches with hard edges. The search stops once a result is at least 960 px wide.
  *
  * @param $ - The plugin's engine interface.
  * @param bmp - Path of the photo as a 24- or 32-bit BMP.

@@ -43,8 +43,17 @@ export type Art = { w: number; h: number; body: string }
 export type Design = {
   id: string; name: string; w: number; h: number; template?: string; photo?: { hex: string; d: string }[]
   /** A photo's own look designed with Claude (a template placing this photo), shown as its `look` form. */
-  look?: { w: number; h: number; template: string }
+  look?: Drawn
+  /** The pictures a design's drawing program made, for a template with `data-frames`, and that program. */
+  frames?: Frames
+  program?: string
 }
+
+/** A design written with Claude: its template and, with `data-frames`, its drawing program and its pictures. */
+export type Drawn = { w: number; h: number; template: string; program?: string; frames?: Frames }
+
+/** A drawing program's pictures, all one size, each shown from the share used `at` on. */
+export type Frames = { w: number; h: number; list: { at: number; paths: { hex: string; d: string }[] }[] }
 
 const n2 = (v: number): string => String(Math.round(v * 100) / 100)
 
@@ -191,22 +200,104 @@ function tinted(hex: string, t: { hex: string; tone: string; amount: number }): 
   return [0, 2, 4].map(i => Math.round(ch(hex, i) * (1 - a) + ch(to, i) * shade * a).toString(16).padStart(2, '0')).join('')
 }
 
+type Run = { x: number; y: number; len: number }
 // each photo's runs, read once
-const photoRuns = new WeakMap<object, { hex: string; runs: { x: number; y: number; len: number }[] }[]>()
+const photoRuns = new WeakMap<object, { hex: string; runs: Run[] }[]>()
+// for each photo and `data-parts`, which part every pixel belongs to
+const partMaps = new WeakMap<object, Map<string, { map: Int16Array; count: number } | undefined>>()
+
+/**
+ * Which part each pixel of a photo belongs to, from the outlines in a `data-parts`: "W H; x,y x,y …; x,y …",
+ * traced on an image W by H of the same photo. A pixel just outside every outline (a traced edge is never
+ * exact) goes to the nearest one; the rest belong to none (-1).
+ */
+function partsOf(d: Design, spec: string): { map: Int16Array; count: number } | undefined {
+  const key = d.photo ?? d
+  let known = partMaps.get(key)
+  if (!known) partMaps.set(key, (known = new Map()))
+  if (known.has(spec)) return known.get(spec)
+  const [size, ...outlines] = spec.split(';').map(x => x.trim()).filter(Boolean)
+  const [W, H] = (size ?? '').split(/[\s,]+/).map(Number) as [number, number]
+  const polys = outlines.map(o => [...o.matchAll(/(-?[\d.]+)\s*,\s*(-?[\d.]+)/g)].map(m => [(Number(m[1]) / W) * d.w, (Number(m[2]) / H) * d.h] as [number, number])).filter(p => p.length >= 3)
+  let made: { map: Int16Array; count: number } | undefined
+  if (W > 0 && H > 0 && polys.length) {
+    const near = Math.max(d.w, d.h) * 0.05, map = new Int16Array(d.w * d.h).fill(-1)
+    for (let y = 0; y < d.h; y++) for (let x = 0; x < d.w; x++) {
+      const px = x + 0.5, py = y + 0.5
+      let best = -1, dist = near
+      for (let i = 0; i < polys.length; i++) {
+        const p = polys[i]!
+        let inside = false, edge = Infinity
+        for (let a = 0, b = p.length - 1; a < p.length; b = a++) {
+          const [ax, ay] = p[a]!, [bx, by] = p[b]!
+          if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) inside = !inside
+          const t = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)))
+          edge = Math.min(edge, Math.hypot(px - ax - t * (bx - ax), py - ay - t * (by - ay)))
+        }
+        if (inside) { best = i; break }
+        if (edge < dist) { dist = edge; best = i }
+      }
+      map[y * d.w + x] = best
+    }
+    made = { map, count: polys.length }
+  }
+  known.set(spec, made)
+  return made
+}
+
+// a photo's runs with the tint on its parts in turn: each is fully the tint before the next one starts
+function tintedParts(list: { hex: string; runs: Run[] }[], w: number, parts: { map: Int16Array; count: number }, tint: Tint): { hex: string; runs: Run[] }[] {
+  const out = new Map<string, Run[]>()
+  const add = (hex: string, x: number, y: number, len: number): void => {
+    let runs = out.get(hex)
+    if (!runs) out.set(hex, (runs = []))
+    runs.push({ x, y, len })
+  }
+  for (const p of list) {
+    const hexOf = new Map<number, string>()
+    const colour = (part: number): string => {
+      let hex = hexOf.get(part)
+      if (hex === undefined) hexOf.set(part, (hex = part < 0 ? p.hex : tinted(p.hex, { ...tint, amount: Math.max(0, Math.min(1, tint.amount * parts.count - part)) })))
+      return hex
+    }
+    for (const r of p.runs) {
+      let from = r.x, hex = colour(parts.map[r.y * w + r.x]!)
+      for (let x = r.x + 1; x < r.x + r.len; x++) {
+        const next = colour(parts.map[r.y * w + x]!)
+        if (next !== hex) { add(hex, from, r.y, x - from); from = x; hex = next }
+      }
+      add(hex, from, r.y, r.x + r.len - from)
+    }
+  }
+  return [...out].map(([hex, runs]) => {
+    runs.sort((a, b) => a.y - b.y || a.x - b.x)
+    const joined: Run[] = []
+    for (const r of runs) {
+      const last = joined[joined.length - 1]
+      if (last && last.y === r.y && last.x + last.len === r.x) last.len += r.len
+      else joined.push({ ...r })
+    }
+    return { hex, runs: joined }
+  })
+}
+
+/** How a photo takes a colour: which, on which tone, how far (0 to 1), and the `data-parts` it goes by. */
+type Tint = { hex: string; tone: string; amount: number; parts?: string }
 
 /**
  * A cut-out photo drawn with its top-left at (ox, oy), `k` units a pixel.
  *
  * @param cut - Rows of the photo above this one are drawn dark grey (the part not yet filled); 0 for none.
  */
-export function photoBody(d: Design, ox: number, oy: number, k: number, cut: number, tint?: { hex: string; tone: string; amount: number }): string {
+export function photoBody(d: Design, ox: number, oy: number, k: number, cut: number, tint?: Tint): string {
   const list = d.photo ?? []
   let parts = photoRuns.get(list)
   if (!parts) { parts = list.map(p => ({ hex: p.hex, runs: decodeRuns(p.d) })); photoRuns.set(list, parts) }
   const scale = k === 1 ? '' : ` scale(${n2(k)})`
   let out = `<g fill="none" stroke-width="1.2" transform="translate(${n2(ox)} ${n2(oy + 0.5 * k)})${scale}">`
-  for (const p of parts) {
-    const hex = tint ? tinted(p.hex, tint) : p.hex
+  const split = tint?.parts ? partsOf(d, tint.parts) : undefined
+  for (const p of split && tint ? tintedParts(parts, d.w, split, tint) : parts) {
+    const hex = tint && !split ? tinted(p.hex, tint) : p.hex
     if (cut <= 0) { out += `<path stroke="#${hex}" d="${encodeRuns(p.runs)}"/>`; continue }
     const above = p.runs.filter(r => r.y < cut), below = p.runs.filter(r => r.y >= cut)
     if (below.length) out += `<path stroke="#${hex}" d="${encodeRuns(below)}"/>`
@@ -292,20 +383,34 @@ export const TEMPLATE_RULES = [
   'its top-left at (X, Y), H units tall; its width follows its shape. Add data-fill="1" on it to make the photo itself the',
   'gauge: its used share keeps its colours from the bottom up and the rest turns dark grey. Add data-tint="#hex" on it to',
   'colour the photo itself toward that colour as the context fills (unchanged at 0%, fully that colour at 100%), and',
-  'data-tone="light" (whites and pale greys, such as white petals) or "dark" (blacks and deep shadows) to colour only those. Use a photo whenever the',
+  'data-tone="light" (whites and pale greys, such as white petals) or "dark" (blacks and deep shadows) to colour only those.',
+  'Add data-parts="W H; x,y x,y x,y ...; x,y x,y x,y ..." beside data-tint to colour the photo part by part: W H is the size of its',
+  'reference image, then comes one outline per part, in the order they change, traced on that image in its pixels (10 to 18 points',
+  'each, following the part closely). As the context fills, each part in turn goes from its own colours to fully the tint, then the',
+  'next one starts; at 100% all of them are done. The picture itself stays as it is. With data-tone only that tone inside the',
+  'outlines changes. One outline colours just that part, so any part of a photo can be coloured alone. Use a photo whenever the',
   'person asks for theirs, and size the viewBox around it. A sticker may leave out the figure when the person asks.',
   '5. data-show="A B" on any element or group shows it only while the share used is at least A and below B (0 to 101), for',
   'stages: a part that appears past 80%, another look below half. Several elements with different ranges make a design that',
-  'changes as the context fills. Only these markers change with the share used; when asked for a change they cannot',
-  'make, say so and offer the nearest one.',
-  'Keep it clean and flat, no faces, and add nothing the person did not ask for. When there is a gauge or a filling photo,',
+  'changes as the context fills.',
+  '6. <g data-frames="X Y H"/> shows a picture you draw with a program of your own, H units tall with its top-left at (X, Y): use it',
+  'for any change the markers above do not make. Write the program in a second fenced block, ```js. It defines',
+  'function pixel(x, y, t), which returns the colour [r, g, b, a] (0 to 255, or null for clear) of the point (x, y) when the share',
+  'used is t (0 to 1). x and y are pixels of the reference image, whose size is W by H (with no photo, 0 to 100 both ways).',
+  'photo(x, y) is the photo\'s own colour there, as [r, g, b, a]: return it as it is to keep the picture, and change only what the',
+  'person asks: colour any part, or read the photo from another point to move, drop, turn, bend, shrink or grow a part, fade it,',
+  'make it glow, or draw something new. You also have inside([[x, y], ...], x, y) for a part you traced, mix(a, b, k) for numbers or',
+  'colours, clamp(v, lo, hi), light([r, g, b]) from 0 to 1, and rand(n), steady for each n. const area = [x0, y0, x1, y1] draws more',
+  'than the photo\'s own area, for parts that leave it. Plain JavaScript with no imports; it runs for t = 0, 0.04, ... 1 at every',
+  'pixel, so work out what does not depend on x and y once, outside the function.',
+  'Keep it clean and flat unless they ask otherwise, and add nothing the person did not ask for. When there is a gauge or a filling photo,',
   'make its empty part visible on both dark and light wallpapers (for example a translucent dark body with a light outline).',
 ].join(' ')
 
 const ELEMENTS = new Set(['g', 'rect', 'circle', 'ellipse', 'line', 'path', 'polygon', 'polyline'])
 const ATTRS = new Set(['x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'd', 'points', 'fill', 'stroke',
   'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform', 'data-gauge', 'data-colour', 'data-figure',
-  'data-photo', 'data-fill', 'data-show', 'data-tint', 'data-tone'])
+  'data-photo', 'data-fill', 'data-show', 'data-tint', 'data-tone', 'data-parts', 'data-frames'])
 
 /**
  * Reads a design Claude wrote, keeping only the elements and attributes the rules allow.
@@ -336,8 +441,8 @@ export function readDesign(svg: string): { w: number; h: number; template: strin
     if (attrs.includes('data-gauge=')) gauges++
     out += `<${el}${attrs}${self || el !== 'g' ? '/' : ''}>`
   }
-  if (gauges === 0 && !/data-figure=|data-fill="1"|data-show=|data-tint=|data-colour="1"/.test(out)) return { error: 'The design has no gauge and no figure, so it would not show the context.' }
-  if (out.length > 6000) return { error: 'The design is too long (keep it under 6,000 characters).' }
+  if (gauges === 0 && !/data-figure=|data-fill="1"|data-show=|data-tint=|data-colour="1"|data-frames=/.test(out)) return { error: 'The design has no gauge and no figure, so it would not show the context.' }
+  if (out.length > 12000) return { error: 'The design is too long (keep it under 12,000 characters).' }
   return { w, h, template: out }
 }
 
@@ -376,7 +481,7 @@ export function stagesOf(template: string, used: number): string {
  *
  * @param designs - The person's designs, for the photos a template places by id.
  */
-export function fromTemplate(d: { w: number; h: number; template: string }, used: number, designs?: ReadonlyMap<string, Design>): Art {
+export function fromTemplate(d: Drawn, used: number, designs?: ReadonlyMap<string, Design>): Art {
   const c = colourOf(used)
   // the person's cut-out photos it places, the photo itself filling when data-fill="1"
   let body = stagesOf(d.template, used).replace(/<g([^>]*?)data-photo="(\d+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.]+)"([^>]*?)\/?>(<\/g>)?/g, (_all, a: string, id: string, x: string, y: string, hh: string, b: string) => {
@@ -387,7 +492,13 @@ export function fromTemplate(d: { w: number; h: number; template: string }, used
     const cut = /\sdata-fill="1"/.test(attrs) ? Math.round(p.h * (1 - used / 100)) : 0
     const tintHex = /\sdata-tint="(#?[0-9a-fA-F]{6})"/.exec(attrs)?.[1]
     const tone = /\sdata-tone="(light|dark|any)"/.exec(attrs)?.[1] ?? 'any'
-    return photoBody(p, Number(x), Number(y), k, cut, tintHex ? { hex: tintHex, tone, amount: used / 100 } : undefined)
+    const parts = /\sdata-parts="([^"]*)"/.exec(attrs)?.[1]
+    return photoBody(p, Number(x), Number(y), k, cut, tintHex ? { hex: tintHex, tone, amount: used / 100, parts } : undefined)
+  })
+  // the picture its drawing program made for this share
+  body = body.replace(/<g[^>]*?data-frames="([\d.-]+)\s+([\d.-]+)\s+([\d.]+)"[^>]*?\/?>(<\/g>)?/g, (_all, x: string, y: string, hh: string) => {
+    const f = d.frames, shown = f?.list.filter(p => p.at <= used).at(-1) ?? f?.list[0]
+    return f && shown ? photoBody({ id: '', name: '', w: f.w, h: f.h, photo: shown.paths }, Number(x), Number(y), Number(hh) / f.h, 0) : ''
   })
   body = body.replace(/<rect([^>]*?)data-gauge="(x|y)"([^>]*?)\/>/g, (_all, a: string, axis: string, b: string) => {
     const attrs = `${a} ${b}`
@@ -425,7 +536,7 @@ export function artOf(art: string, used: number, designs?: ReadonlyMap<string, D
   const u = Math.max(0, Math.min(100, Math.round(used)))
   if (art.startsWith('custom:')) {
     const d = designs?.get(art.slice(7))
-    return d?.template ? fromTemplate({ w: d.w, h: d.h, template: d.template }, u, designs) : undefined
+    return d?.template ? fromTemplate({ ...d, template: d.template }, u, designs) : undefined
   }
   if (art.startsWith('photo:')) {
     const d = designs?.get(art.slice(6))

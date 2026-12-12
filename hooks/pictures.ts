@@ -133,6 +133,13 @@ export function sectionPart(aspect: number, win: { w: number; h: number }, list:
   return { x: (v.x + v.w * left) / aspect, y: v.y, w: (v.w * (1 - left)) / aspect, h: v.h }
 }
 
+/** The part of the picture under the session list, left of {@link sectionPart}, in the same fractions. */
+export function listPart(aspect: number, win: { w: number; h: number }, list: number): Shown {
+  const v = visiblePart(aspect, 1, win.w / win.h)
+  const left = Math.min(0.5, list / win.w)
+  return { x: v.x / aspect, y: v.y, w: (v.w * left) / aspect, h: v.h }
+}
+
 /**
  * Cuts a small picture to one part of it. The result keeps a `viewBox="0 0 w h"` of whole numbers, as
  * {@link withGlass} reads it.

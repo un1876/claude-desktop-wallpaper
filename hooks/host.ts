@@ -143,6 +143,52 @@ w ? w.kCGWindowBounds.Width + " " + w.kCGWindowBounds.Height : ""`
   return run.exitCode === 0 && m ? { w: Number(m[1]), h: Number(m[2]) } : undefined
 }
 
+/**
+ * Runs a script with the JavaScript engine that comes with macOS, shut off from the person's files, the network
+ * and other programs: for drawing programs a model wrote. It can read nothing of theirs but the script itself,
+ * write nothing, and is stopped after 30 seconds.
+ *
+ * @returns What it printed, or why it could not run, starting with `ERROR`.
+ */
+export async function runIsolated($: Api, script: string, work: string): Promise<string> {
+  if (windows) return 'ERROR drawing programs need macOS; use the markers instead'
+  const dir = `${work}/draw`
+  await ensureFolder($, dir)
+  await $.fs.write(`${dir}/draw.js`, script)
+  const profile = '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)' +
+    '(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/etc"))' +
+    `(allow file-read-data (subpath "${dir}"))`
+  const run = await $.process.run(['/usr/bin/sandbox-exec', '-p', profile, '/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc', `${dir}/draw.js`], { timeoutMs: 30000 }).catch(() => undefined)
+  return run?.stdout || `ERROR ${run?.stderr.slice(0, 300) || 'it took too long'}`
+}
+
+/**
+ * Runs bin/convert.wasm outside Claude Code with the JavaScript engine that comes with macOS (bin/convert.js):
+ * inside Claude Code 2.1.345 the plugin's WebAssembly ran about 23 times slower, so one conversion outran the
+ * time a handler may take and the app unloaded the plugin (12-12). The run may read only the plugin's bin
+ * folder and the photo, writes nothing, reaches no network and is stopped after 60 seconds.
+ *
+ * @param job - What bin/convert.js takes, without `wasm`.
+ * @returns What it printed, parsed; `{ error }` if it failed; `undefined` on Windows, where the converter runs
+ *   inside Claude Code as before.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function convertOutside($: Api, job: Record<string, unknown> & { bmp: string }): Promise<any> {
+  if (windows) return undefined
+  const bin = `${$.plugin.root}/bin`
+  const q = (p: string) => JSON.stringify(p)
+  const profile = '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)' +
+    '(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/etc"))' +
+    `(allow file-read-data (subpath ${q(bin)}) (literal ${q(job.bmp)}))`
+  const run = await $.process.run(['/usr/bin/sandbox-exec', '-p', profile, '/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc', `${bin}/convert.js`, '--', JSON.stringify({ ...job, wasm: `${bin}/convert.wasm` })], { timeoutMs: 60000 }).catch(() => undefined)
+  if (!run) return { error: 'The converter took too long.' }
+  try {
+    return JSON.parse(run.stdout)
+  } catch {
+    return { error: `The converter failed: ${(run.stderr || run.stdout).slice(0, 200) || `exit ${run.exitCode}`}` }
+  }
+}
+
 /** Makes sure a folder exists. */
 export async function ensureFolder($: Api, dir: string): Promise<void> {
   if (windows) {

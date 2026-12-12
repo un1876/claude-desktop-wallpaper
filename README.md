@@ -6,7 +6,7 @@ Your own photo behind the conversation in the **Claude desktop app** (Code tab),
 
 > Unofficial fan project. Not made or endorsed by Anthropic.
 
-![The Claude desktop app with a wallpaper behind the conversation](docs/v2-app.png)
+![The Claude desktop app with a wallpaper behind the conversation and a gerbera sticker showing 55% of the context used](docs/v4-app.jpg)
 
 ## Install
 
@@ -37,9 +37,7 @@ Small gauges on your wallpaper that fill as the conversation uses its context. I
 Why a gerbera? "cause I love Reze". (The gerbera is AI-generated.)
 
 1. **Cut out a photo…** and pick the gerbera. Its sticker is selected, so Claude looks at that photo.
-2. Write both boxes and press **Send**:
-   - **Look:** `Only the photo, no percentage`
-   - **As it fills:** `The white petals turn red, deep red near 100%`
+2. In **Look**, write `The white petals turn red one by one, clockwise, as it fills` and press **Send**.
 3. Press **Apply to Photo 1**.
 
 ![The gerbera at 0, 25, 50, 75 and 100% of the context used](docs/v4-gerbera.png)
@@ -51,8 +49,9 @@ With no photo sticker selected, Claude designs from your words alone.
 - Works on macOS and Windows, in the desktop app only. Cutting out photos needs macOS.
 - The photo is redrawn as runs of colour, so it looks less sharp than the original.
 - Only small things move: hair, flowers, water, light. **Motion quality** trades smoothness for CPU.
-- With several sessions open, stickers show the one that updated last.
+- Each session shows its own percentage.
 - Everything stays in `~/.claude/wallpapers`. A photo goes to Claude only when you press **Analyze the photo** or design from its sticker, and that counts toward your usage.
+- For unusual designs Claude writes a small drawing program. It runs on your Mac with no access to your files or the network.
 
 ## License
 

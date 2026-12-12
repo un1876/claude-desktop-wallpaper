@@ -206,3 +206,13 @@ export function bmpOfPhoto(p: PhotoPaths, scale = 4): Uint8Array {
   }
   return out
 }
+
+/** A photo sticker's picture as RGBA pixels, clear where there is none. */
+export function pixelsOf(p: PhotoPaths): Uint8Array {
+  const out = new Uint8Array(p.w * p.h * 4)
+  for (const path of p.paths) {
+    const [r, g, b] = [0, 2, 4].map(i => parseInt(path.hex.slice(i, i + 2), 16))
+    for (const run of decodeRuns(path.d)) for (let x = run.x; x < run.x + run.len; x++) out.set([r!, g!, b!, 255], (run.y * p.w + x) * 4)
+  }
+  return out
+}

@@ -424,6 +424,9 @@ export function convert(aspect: f64, zoom: f64, panX: f64, panY: f64, dim: f64, 
       outBuf.set(fBuf); outLen = fBuf.length
     }
     if (haveBest && bestW >= 960) break
+    // colours come first: 24 or 16 are tried only when not even 32 fit. With them a wider picture was taken over
+    // one with 40 colours, and skin or a cap became flat patches with hard edges (12-12)
+    if (haveBest && counts[c] <= 32) break
   }
   cPanX = px; cPanY = py
   return haveBest ? outLen : 0

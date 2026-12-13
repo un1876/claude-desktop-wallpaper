@@ -21,7 +21,7 @@ Then open a new session in the Code tab and type `/wallpaper`. `/wallpaper-off` 
 ## Make a wallpaper
 
 1. **+ New wallpaper**, choose a photo, raise **Zoom**, and drag the frame to the part you want. The blue strip is the part under the session list.
-2. For motion, turn **Motion** on and press **Analyze the photo**. Tell Claude how it should move, and try it on the background.
+2. For motion, turn **Motion** on and press **Analyze the photo**. Tell Claude how it should move, and try it on the background. Ask for anything: when no built-in motion fits, Claude draws it. Say "calmer" or "stronger" as often as you like.
 3. **Save and use**.
 
 ![From the wallpaper list to a new moving wallpaper](docs/v2-demo.gif)
@@ -48,10 +48,14 @@ With no photo sticker selected, Claude designs from your words alone.
 
 - Works in the desktop app on macOS and Windows, nothing extra to install: the photo is converted with what the system already has (its JavaScript engine on macOS, Microsoft Edge with no window on Windows). Cutting out photos and drawing programs need macOS.
 - The photo is redrawn as runs of colour, so it looks less sharp than the original.
-- Only small things move: hair, flowers, water, light. **Motion quality** trades smoothness for CPU.
+- Hair, flowers, water and light in the photo move. **Ripple** lays water over the whole picture that never stops sloshing, and anything else is drawn on top. **Motion quality** trades smoothness for CPU.
 - Each session shows its own percentage.
 - Everything stays in `~/.claude/wallpapers`. A photo goes to Claude only when you press **Analyze the photo** or design from its sticker, and that counts toward your usage.
 - For unusual designs Claude writes a small drawing program. It runs on your Mac with no access to your files or the network.
+
+## Credits
+
+The **ripple** motion (water lying over the picture, sloshing) follows the look of [WebGL Fluid Simulation](https://github.com/PavelDoGreat/WebGL-Fluid-Simulation) by Pavel Dobryakov (MIT License) and [Liquid Distortion Effect](https://codepen.io/ksenia-k/pen/jENEMjN) by Ksenia Kondrashova. It is redrawn from scratch with SVG filters; no code from either is included.
 
 ## License
 

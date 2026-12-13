@@ -4,7 +4,7 @@ import { canCutOut, canMakeWallpapers, convertOutside, copyFile, cropToPng, cutO
 import { bmpOfPhoto, charsOf, fromBase64, photoFromPixels, pixelsOf, readBmp, toBase64, type PhotoPaths } from './photo-sticker'
 import { currentOf, DESIGN_AGENT, designContext, DESIGN_SYSTEM, unknownPhoto } from './design-chat'
 import { FRAME_AT, readPictures, scriptOf, type Reference } from './drawing'
-import { cycleMsOf, DEFAULT_QUALITY, GUST_MS, nextGust, restOf, sizeOf, withMotion, type Effect, type Region } from './motion'
+import { customProblem, cycleMsOf, DEFAULT_QUALITY, GUST_MS, nextGust, restOf, sizeOf, withMotion, type Effect, type Region } from './motion'
 import { layersOf, MAX_CHARS, partOf, problemWith, listPart, sectionPart, thumbnail, thumbs, withGlass, type Shown } from './pictures'
 import { artOf, dress, figure, fromTemplate, labelOf, readDesign, roomFor, SHOWS, STYLES, stickerGroup, type Art, type Design, type Drawn, type Frames, type Sticker } from './stickers'
 
@@ -629,11 +629,25 @@ const CHAT_SYSTEM = [
   '(stars or small lights; it pulses the small bright spots already there), drift (soft mist or clouds sliding), flicker',
   '(a glow that wavers), petals (petals or leaves blown across, right to left), gust (a bright band of wind over grass),',
   'sway (moves the real parts of the picture in the wind: flowers, grass, hair, a hem; tone light/dark/any picks which',
-  'colours in the region move; pivot bottom for things held at the bottom like flowers, top for hair or a hem).',
-  'Strength: subtle, normal or strong. At most 6 effects; they move together in short gusts to spare the computer.',
-  'Motion only moves or lights what is already in the picture: it cannot add anything new (an animal, a person, an',
-  'object, text). When asked to add something, say plainly that it cannot be added, give no JSON block for it, and',
-  'suggest moving a part that is already there instead.',
+  'colours in the region move; pivot bottom for things held at the bottom like flowers, top for hair or a hem), ripple',
+  '(water lies over the whole picture and sloshes: soft swells glide across and the picture bends under them, without',
+  'ever resting; it always covers the whole picture, so give it the region 0 0 1 1).',
+  'Strength: subtle (0.6), normal (1), strong (1.6), or any number between 0.02 and 4 for finer steps. At most 6 effects; they move together in short gusts to spare the computer (ripple never rests).',
+  'Do what the person asks, whatever they imagine; never answer that a motion cannot be done or offer something',
+  'else instead. When no kind above fits (something new appearing or moving: birds, rain, snow, a fish, a sweep of',
+  'light, falling stars, words, anything), draw it yourself as a custom effect: {"kind":"custom","region":{"x":0,"y":0,',
+  '"w":1,"h":1},"svg":"<shapes>","css":"<keyframes and rules>"}. Custom rules: shapes in the picture\'s own units (its',
+  'size is given below, origin top-left), plain SVG only (g, path, circle, ellipse, rect, line, polyline, polygon,',
+  'defs, linearGradient, radialGradient, stop, clipPath, mask, filter primitives other than feImage); no pictures,',
+  'links (no href), scripts, event attributes or nested svg; start every class, id and keyframes name with c and the',
+  'effect\'s number (c3...); every animation plays once in one gust: total length at most 3.6 s with fill-mode both,',
+  'looking at 0% and 100% exactly like the still picture (hidden, or back where it started); step it with steps() at',
+  'about 8 a second unless it must glide; svg and css together under 9,000 characters.',
+  'When asked for more or less of something (calmer, gentler, slower, softer, stronger, bigger, more, fewer), always',
+  'change it in that direction, however far it already is: never reply that it is already the weakest or strongest, or',
+  'leave it as it was. Go past the named steps with a number (below 0.6 is gentler than subtle, above 1.6 stronger',
+  'than strong), and for a custom effect rewrite its svg and css (fainter, smaller, slower or fewer). Every such',
+  'request ends with a changed list.',
   'Reply briefly in the language the person writes in. When the person asks for a change, or agrees to a suggestion,',
   'end your reply with the complete new list of effects as JSON in a fenced block: ```json {"effects":[{"kind":"sway",',
   '"region":{"x":0,"y":0,"w":1,"h":1},"tone":"dark","pivot":"top","strength":"normal","color":"#ffffff"}]}``` (color',
@@ -648,11 +662,13 @@ async function chatSend($: Api, e: Edit, text: string): Promise<void> {
   log.push({ who: 'you', text })
   e.thinking = true
   redraw($)
-  const context = `${contextOf(e)}\n\nMotion chosen so far:\n${JSON.stringify(e.effects ?? [])}`
+  const size = e.result ? `\n\nThe picture is ${e.result.width} x ${e.result.height} units.` : ''
+  const context = `${contextOf(e)}${size}\n\nMotion chosen so far:\n${JSON.stringify(e.effects ?? [])}`
   const talk = log.slice(-12).map(l => `${l.who === 'you' ? 'Person' : 'You'}: ${l.text}`).join('\n')
   let reply: string
   try {
-    const r = (await $.model.complete({ model: 'haiku', system: CHAT_SYSTEM, prompt: `${context}\n\nConversation:\n${talk}\n\nYou:`, maxTokens: 900, timeoutMs: 60000 })) as unknown as { isAnswered?: boolean; text?: string; reason?: string }
+    // Opus, with room to write: a custom effect is a small drawing with its animation
+    const r = (await $.model.complete({ model: DESIGN_MODEL, system: CHAT_SYSTEM, prompt: `${context}\n\nConversation:\n${talk}\n\nYou:`, maxTokens: 8000, timeoutMs: 240000 })) as unknown as { isAnswered?: boolean; text?: string; reason?: string }
     reply = r.isAnswered && r.text ? r.text : `(No answer: ${r.reason ?? 'unknown'})`
   } catch (err) {
     reply = `(No answer: ${err instanceof Error ? err.message : String(err)})`
@@ -661,7 +677,12 @@ async function chatSend($: Api, e: Edit, text: string): Promise<void> {
   if (block) {
     try {
       const list = (JSON.parse(block[1] ?? '{}') as { effects?: Effect[] }).effects
-      if (Array.isArray(list)) e.proposal = list.slice(0, 6)
+      if (Array.isArray(list)) {
+        e.proposal = list.slice(0, 6)
+        // a custom effect the background would refuse is said so in the chat rather than dropped quietly
+        const bad = e.proposal.map((fx, k) => fx.kind === 'custom' ? customProblem(fx) && `effect ${k + 1}: ${customProblem(fx)}` : undefined).filter(Boolean)
+        if (bad.length) reply += `\n\n(This custom motion can't be drawn as written: ${bad.join('; ')}. Ask again and Claude will redraw it.)`
+      }
     } catch {
       // a block that isn't JSON changes nothing
     }
@@ -1230,7 +1251,7 @@ export const register: Register = on => {
         'Adds motion to the wallpaper now showing (a one-layer picture from the Wallpapers library) and saves it with that wallpaper. ' +
         'Use it when the person asks you in the chat; the usual way is the motion chat in the Wallpapers panel. ' +
         'Regions are fractions of the picture (0-1) from its top-left corner. ' +
-        'Kinds: shimmer (light glinting on water), twinkle (stars or small lights), drift (mist or clouds sliding), flicker (a glow that wavers, for lamps or fire), petals (petals or leaves blown across, right to left), gust (wind sweeping over grass or a field, right to left), sway (moves real parts of the picture a little in the wind: flowers, grass, hair, a hem; pick tone light/dark to take only the light or dark colours in the region, and pivot top/bottom for where each part is held). ' +
+        'Kinds: shimmer (light glinting on water), twinkle (stars or small lights), drift (mist or clouds sliding), flicker (a glow that wavers, for lamps or fire), petals (petals or leaves blown across, right to left), gust (wind sweeping over grass or a field, right to left), sway (moves real parts of the picture a little in the wind: flowers, grass, hair, a hem; pick tone light/dark to take only the light or dark colours in the region, and pivot top/bottom for where each part is held), ripple (water lies over the whole picture and sloshes: soft swells glide across and the picture bends under them, without ever resting; it always covers the whole picture, region 0 0 1 1), custom (anything else, drawn by you: svg shapes in the picture\'s units and css animation that plays once within 3.6 s and looks like the still picture at its start and end; no images, href or scripts). ' +
         'Calling it again replaces the earlier effects. Pass an empty list to show the still picture.',
       inputSchema: {
         type: 'object',
@@ -1240,16 +1261,18 @@ export const register: Register = on => {
             items: {
               type: 'object',
               properties: {
-                kind: { type: 'string', enum: ['shimmer', 'twinkle', 'drift', 'flicker', 'petals', 'gust', 'sway'] },
+                kind: { type: 'string', enum: ['shimmer', 'twinkle', 'drift', 'flicker', 'petals', 'gust', 'sway', 'ripple', 'custom'] },
                 region: {
                   type: 'object',
                   properties: { x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } },
                   required: ['x', 'y', 'w', 'h'],
                 },
-                strength: { type: 'string', enum: ['subtle', 'normal', 'strong'] },
+                strength: { type: 'string', description: 'subtle (0.6), normal (1), strong (1.6), or any number from 0.02 to 4 for finer steps, e.g. "0.3" for gentler than subtle' },
                 color: { type: 'string', description: 'Optional CSS colour of the light, e.g. #ffe7c2' },
                 tone: { type: 'string', enum: ['light', 'dark', 'any'], description: 'sway only: which colours in the region move' },
                 pivot: { type: 'string', enum: ['top', 'bottom'], description: 'sway only: where each part is held (bottom for flowers, top for hair or a hem)' },
+                svg: { type: 'string', description: 'custom only: SVG shapes in the picture\'s units (no images, href, scripts or nested svg); class and id names start with c and the effect\'s number' },
+                css: { type: 'string', description: 'custom only: @keyframes and rules; each animation plays once within 3.6 s, fill-mode both, and looks like the still picture at 0% and 100%' },
               },
               required: ['kind', 'region'],
             },
@@ -1378,6 +1401,9 @@ export const register: Register = on => {
     if (!entry) return { result: 'No wallpaper from the library is showing. Pick one with /wallpaper first.' }
     const base = (await $.fs.read(`${libDir(home)}/${entry.id}.svg`)).trim()
     if (layersOf(base).length > 1) return { result: `${entry.name} is a two-layer still; open it with Edit, turn Motion on and save it as one layer first.` }
+    // a custom drawing the background would refuse goes back to Claude with the reason, to draw again
+    const refused = effects.map((fx, k) => fx.kind === 'custom' && customProblem(fx) ? `effect ${k + 1}: ${customProblem(fx)}` : '').filter(Boolean)
+    if (refused.length) return { result: `Not applied: ${refused.join('; ')}. Draw it again within the custom rules.` }
     const problem = problemWith(dressed(withMotion(base, effects, entry.quality), entry.stickers))
     if (problem) return { result: problem }
     // motion asked for in the conversation plays, even where it was switched off in the list

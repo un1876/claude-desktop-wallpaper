@@ -11,12 +11,14 @@ export type Region = { x: number; y: number; w: number; h: number }
 /**
  * One kind of motion over one area.
  *
- * `kind` is one of shimmer, twinkle, drift, flicker, petals, gust or sway. `strength` is subtle, normal or
- * strong. `color` overrides the light's colour. `tone` (sway only) picks which colours in the area move:
+ * `kind` is one of shimmer, twinkle, drift, flicker, petals, gust, sway, ripple or custom. A custom effect is drawn by
+ * Claude for what no kind covers: `svg` (shapes in the picture's units) and `css` (its animation), checked by
+ * {@link customProblem}. `strength` is subtle, normal,
+ * strong or any number (subtle = 0.6, normal = 1, strong = 1.6), so a motion can always be made gentler or stronger. `color` overrides the light's colour. `tone` (sway only) picks which colours in the area move:
  * light, dark or any. `pivot` (sway only) is the edge each part is held by: bottom for flowers, top for
  * hair or a hem.
  */
-export type Effect = { kind: string; region: Region; strength?: string; color?: string; tone?: string; pivot?: string }
+export type Effect = { kind: string; region: Region; strength?: string | number; color?: string; tone?: string; pivot?: string; svg?: string; css?: string }
 
 // seeded, so the same effects always draw the same picture
 function rng(seed: number): () => number {
@@ -45,6 +47,14 @@ function clampRegion(r: Region): Region {
 }
 
 const AMOUNT: Record<string, number> = { subtle: 0.6, normal: 1, strong: 1.6 }
+
+// how strong an effect is: a named step or any number, so "gentler" past subtle still makes it gentler (12-14: the
+// chat answered "already the weakest" and changed nothing). Kept between 0.02 and 4 so it never vanishes or explodes.
+export function amountOf(fx: Effect): number {
+  const v = fx.strength ?? 'normal'
+  const n = typeof v === 'number' ? v : AMOUNT[v] ?? Number(v)
+  return Number.isFinite(n) ? Math.max(0.02, Math.min(4, n)) : 1
+}
 
 // the picture's runs, so effects can sit on light that is already there (lit water, stars)
 type Run = { x: number; y: number; len: number; lum: number }
@@ -135,11 +145,29 @@ const steps = (seconds: number, perSecond: number): string => `steps(${Math.max(
 const onTick = (sec: number): string => n1(Math.round(sec / TICK) * TICK)
 const onFrame = (sec: number): string => n1(Math.round(sec * FPS) / FPS)
 
+/** Longest a custom effect's shapes and CSS may be together, in characters. */
+export const CUSTOM_MAX = 9000
+
+/**
+ * Why a custom effect cannot be drawn, or `undefined` when it can: the background takes pure vector shapes and
+ * CSS, with no pictures, links, scripts or event attributes, and the room left for motion is small.
+ */
+export function customProblem(fx: Effect): string | undefined {
+  const text = `${fx.svg ?? ''}\n${fx.css ?? ''}`
+  if (!fx.svg?.trim()) return 'it has no shapes'
+  if (text.length > CUSTOM_MAX) return `it is ${text.length} characters, past ${CUSTOM_MAX}`
+  if (/<\s*(script|image|img|foreignObject|iframe|use|a|feImage|video|audio|svg)\b/i.test(text)) return 'it holds an element the background refuses (script, image, use, a link or a nested svg)'
+  if (/href|javascript:|@import|\bon[a-z]+\s*=/i.test(text)) return 'it holds a link, an import or an event attribute'
+  if (/url\(\s*(?!['"]?#)/i.test(text)) return 'it points at something outside the picture with url()'
+  if (/<\/?style\b|<!--|<!\[CDATA/i.test(text)) return 'its shapes hold a style block or a comment; CSS goes in css'
+  return undefined
+}
+
 // one effect's CSS and shapes, in the picture's own units
 function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly Run[]): { css: string; body: string } {
   const r = clampRegion(fx.region)
   const X = r.x * W, Y = r.y * H, RW = r.w * W, RH = r.h * H
-  const amt = AMOUNT[fx.strength ?? 'normal'] ?? 1
+  const amt = amountOf(fx)
   const rand = rng(1000 + k * 7919)
   const area = (RW * RH) / 1000
   const id = `e${k}`
@@ -250,6 +278,12 @@ function effectParts(fx: Effect, k: number, W: number, H: number, runs: readonly
     return { css, body }
   }
 
+  if (fx.kind === 'custom') {
+    // what Claude drew for a motion no kind covers; one that would be refused draws nothing
+    if (customProblem(fx)) return { css: '', body: '' }
+    return { css: fx.css ?? '', body: fx.svg ?? '' }
+  }
+
   if (fx.kind === 'flicker') {
     // a glow whose brightness wavers unevenly on the shared clock
     const color = fx.color ?? '#ffcf8a'
@@ -315,7 +349,7 @@ function lumOf(hex: string): number {
 function swayParts(fx: Effect, k: number, W: number, H: number, paths: ColourRuns[], filter: string): { css: string; body: string } {
   const r = clampRegion(fx.region)
   const X = r.x * W, Y = r.y * H, RW = r.w * W, RH = r.h * H
-  const amt = AMOUNT[fx.strength ?? 'normal'] ?? 1
+  const amt = amountOf(fx)
   const id = `e${k}`
   const inside = (run: { x: number; y: number; len: number }) => run.y >= Y && run.y <= Y + RH && run.x >= X && run.x + run.len <= X + RW
   const lums = paths.flatMap(p => p.runs.filter(inside).map(() => lumOf(p.hex))).sort((a, b) => a - b)
@@ -359,6 +393,75 @@ function swayParts(fx: Effect, k: number, W: number, H: number, paths: ColourRun
   return { css, body: body + '</g>' }
 }
 
+// water lying over the whole picture, sloshing: after the liquid distortion of Pavel Dobryakov's fluid simulation
+// (as in uplp-front and the CodePen the person showed, 12-14), where the picture bends smoothly wherever the
+// water is pushed and settles back. SVG has no shader or feedback, so two soft swells of water glide across
+// the picture during the gust: a smooth noise field (feTurbulence, one octave, a couple of waves per
+// swell) drawn only inside a window that moves (its x and y animated), softened at its edges (feGaussianBlur)
+// and laid over a flat middle grey that pushes nothing (feFlood, feMerge); feDisplacementMap pushes the
+// picture's own runs by it. The water never rests (12-14, the person: "물결은 쉬지않고 계속 움직여야해"): the
+// swells go out and back and the push breathes gently, in a loop as long as a gust, and a picture with ripple has
+// no rest between gusts. Unlike the wind effects it moves smoothly rather than in steps: steps read as jerks in
+// water. Its look follows Pavel Dobryakov's WebGL Fluid Simulation (MIT) and Ksenia Kondrashova's Liquid
+// Distortion Effect, redrawn with SVG filters; none of their code is used (README, Credits). The filter goes on the picture itself, not on a
+// copy (a copy fitted the room left for motion only with every n-th run, and the gaps showed as stripes).
+const RIPPLE = 'rpl'
+function rippleFilter(ripples: readonly { fx: Effect; k: number }[], W: number, H: number): string {
+  const fx4 = (v: number): string => String(Math.round(v * 10000) / 10000)
+  const KEYS = 12
+  const keys = Array.from({ length: KEYS + 1 }, (_, i) => fx4(i / KEYS)).join(';')
+  const at = (f: (t: number) => number): string => Array.from({ length: KEYS + 1 }, (_, i) => n1(f(i / KEYS))).join(';')
+  // the water never rests: a picture with ripple has gusts back to back (withMotion), drawn again every
+  // GUST + 1 seconds, and each loop of the water lasts exactly that long and ends where it began, so drawing
+  // the picture again (which starts its animations over) shows no jump
+  const LOOP = GUST + 1
+  const anim = (attr: string, values: string): string =>
+    `<animate attributeName="${attr}" values="${values}" keyTimes="${keys}" dur="${LOOP}s" repeatCount="indefinite"/>`
+  // eased so a swell starts and stops gently, as water does
+  const ease = (t: number): number => t * t * (3 - 2 * t)
+  let fields = '', merge = '<feMergeNode in="z"/>', scale = 0
+  for (const { fx, k } of ripples) {
+    // the water lies over the whole picture, whatever area the effect names: the person wants the picture seen
+    // through water, not one puddle in it (12-14)
+    const X = 0, Y = 0, RW = W, RH = H
+    // the push at its strongest: a clear bend of what the water passes over, as in the CodePen
+    scale = Math.max(scale, 0.09 * W * amountOf(fx))
+    const rand = rng(4000 + k * 7919)
+    for (let j = 0; j < 2; j++) {
+      // a swell's softened edge reaches about two blur widths past its window, and the push reaches half the
+      // scale past that; this much is kept between the swells and the picture's edges, past which there is no
+      // picture to pull in (it showed as a black dent along the bottom, 12-14)
+      const m0 = scale * 0.5
+      const roomW = Math.max(8, Math.min(X + RW, W - m0) - Math.max(X, m0))
+      const roomH = Math.max(8, Math.min(Y + RH, H - m0) - Math.max(Y, m0))
+      const sw = roomW * (0.34 + rand() * 0.1), sh = roomH * (0.36 + rand() * 0.1)
+      const soft = Math.min(sw, sh) * 0.14
+      const m = m0 + soft * 2
+      const xa = Math.max(X, m), xb = Math.max(xa, Math.min(X + RW, W - m) - sw)
+      const ya = Math.max(Y, m), yb = Math.max(ya, Math.min(Y + RH, H - m) - sh)
+      // the two swells cross the area in opposite directions, one in its upper half and one in its lower half
+      const x0 = j === 0 ? xa : xb, x1 = j === 0 ? xb : xa
+      const y0 = ya + (yb - ya) * (j === 0 ? 0 : 1), y1 = ya + (yb - ya) * (j === 0 ? 0.45 : 0.55)
+      // out and back within the loop, so it ends where it began
+      const go = (t: number): number => ease(t < 0.5 ? t * 2 : 2 - t * 2)
+      const xs = at(t => x0 + (x1 - x0) * go(t)), ys = at(t => y0 + (y1 - y0) * go(t))
+      const pad = soft * 3
+      const xps = at(t => x0 + (x1 - x0) * go(t) - pad), yps = at(t => y0 + (y1 - y0) * go(t) - pad)
+      fields += `<feTurbulence type="fractalNoise" baseFrequency="${fx4(1.6 / sw)} ${fx4(1.6 / sh)}" numOctaves="1" seed="${11 + k * 2 + j}" ` +
+        `x="${n1(x0)}" y="${n1(y0)}" width="${n1(sw)}" height="${n1(sh)}" result="t${k}${j}">${anim('x', xs)}${anim('y', ys)}</feTurbulence>` +
+        `<feGaussianBlur in="t${k}${j}" stdDeviation="${n1(soft)}" x="${n1(x0 - pad)}" y="${n1(y0 - pad)}" width="${n1(sw + 2 * pad)}" height="${n1(sh + 2 * pad)}" result="s${k}${j}">` +
+        `${anim('x', xps)}${anim('y', yps)}</feGaussianBlur>`
+      merge += `<feMergeNode in="s${k}${j}"/>`
+    }
+  }
+  return `<filter id="${RIPPLE}" filterUnits="userSpaceOnUse" x="0" y="-1" width="${W}" height="${H + 2}" color-interpolation-filters="sRGB">` +
+    `<feFlood flood-color="#808080" result="z"/>${fields}<feMerge result="m">${merge}</feMerge>` +
+    `<feDisplacementMap in="SourceGraphic" in2="m" scale="0" xChannelSelector="R" yChannelSelector="G" result="d">${anim('scale', at(t => scale * (0.85 + 0.15 * Math.cos(2 * Math.PI * t))))}</feDisplacementMap>` +
+    // the picture itself under the pushed one, so a push that reaches past the picture's edge shows the picture
+    // there instead of the empty space beyond it
+    `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="d"/></feMerge></filter>`
+}
+
 /**
  * Marks a moving picture with the next gust's number, so that drawing it again starts every animation in it
  * over. The app keeps a picture it has drawn while its text is the same.
@@ -390,7 +493,9 @@ export function restOf(svg: string): string {
   const end = svg.lastIndexOf('</svg>')
   const overlay = svg.slice(start + '<g data-motion="1">'.length, svg.lastIndexOf('</g>', end))
   const kept = overlay.split('<!--/fx-->').filter(part => part.startsWith('<g data-fx="drift">')).join('')
-  return svg.slice(0, style).replace(/^<svg/, '<svg data-rest="1"') + `<g>${kept}</g>` + svg.slice(end)
+  // a ripple's filter goes with the motion: the picture drawn without it is the picture at rest
+  const still = svg.slice(0, style).replace(` filter="url(#${RIPPLE})"`, '')
+  return still.replace(/^<svg/, '<svg data-rest="1"') + `<g>${kept}</g>` + svg.slice(end)
 }
 
 /**
@@ -426,8 +531,15 @@ export function withMotion(base: string, effects: readonly Effect[], quality?: n
       picture = parsed.pre + parsed.paths.filter(p => p.runs.length > 0).map(p => `<path stroke="#${p.hex}" d="${encodeRuns(p.runs)}"/>`).join('') + parsed.post
     }
   }
+  const ripples = effects.map((fx, k) => ({ fx, k })).filter(e => e.fx.kind === 'ripple')
+  // the group that holds the picture's runs (convert.wasm.ts writes it; older pictures used other widths)
+  const STROKES = /<g fill="none" stroke-width="[\d.]+" transform="translate\(0 \.5\)">/
+  if (ripples.length > 0 && STROKES.test(picture)) {
+    picture = picture.replace(STROKES, g => g.replace('<g ', `<g filter="url(#${RIPPLE})" `))
+    body += `<g data-fx="ripple"><defs>${rippleFilter(ripples, W, H)}</defs></g><!--/fx-->`
+  }
   effects.forEach((fx, k) => {
-    if (fx.kind === 'sway') return
+    if (fx.kind === 'sway' || fx.kind === 'ripple') return
     const p = effectParts(fx, k, W, H, runs)
     css += p.css
     // each effect is marked so restOf can keep the ones that show between gusts
@@ -438,5 +550,7 @@ export function withMotion(base: string, effects: readonly Effect[], quality?: n
   const end = picture.lastIndexOf('</svg>')
   const out = picture.slice(0, end) + overlay + picture.slice(end)
   // a timing other than the default is written on the picture, for the plugin's gust clock
-  return timing.cycle === CYCLE_MS / 1000 ? out : out.replace(/^<svg/, `<svg data-cycle="${timing.cycle}"`)
+  // with ripple the water never rests, so gusts follow each other (a cycle as long as a gust: no rest picture)
+  const cycle = ripples.length > 0 ? GUST + 1 : timing.cycle
+  return cycle === CYCLE_MS / 1000 ? out : out.replace(/^<svg/, `<svg data-cycle="${cycle}"`)
 }

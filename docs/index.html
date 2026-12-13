@@ -43,23 +43,29 @@ try { const s = sessionStorage; if (/[?&]lang=en\b/.test(location.search)) s.set
 </script>
 <style>
 :root {
-  --bg: #f6f4ef; --surface: #ffffff; --text: #1f1d1a; --muted: #5c5750; --line: #e3ded4;
-  --accent: #3d6fa8; --on-accent: #ffffff; --code-bg: #efece5; --note-bg: #fbf3e4; --note-line: #e6cf9f;
+  /* the night pool wallpaper's colours: dark water at the top, lit water toward the bottom */
+  --bg: #27486f; --water-top: #173147; --water-mid: #2c5582; --water-deep: #5593c4;
+  --surface: #16324a; --text: #eef6fc; --muted: #b8d0e4; --line: #2f587a;
+  --accent: #9fd8ff; --on-accent: #0c2436; --code-bg: #10283b; --note-bg: #1a3d58; --note-line: #3e6f96;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #15171b; --surface: #1d2026; --text: #ebe8e2; --muted: #a7a29a; --line: #2e323a;
-    --accent: #8db6e6; --on-accent: #10151c; --code-bg: #262a31; --note-bg: #2a2519; --note-line: #5a4a26;
+    --bg: #27486f; --water-top: #173147; --water-mid: #2c5582; --water-deep: #5593c4;
+    --surface: #16324a; --text: #eef6fc; --muted: #b8d0e4; --line: #2f587a;
+    --accent: #9fd8ff; --on-accent: #0c2436; --code-bg: #10283b; --note-bg: #1a3d58; --note-line: #3e6f96;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #15171b; --surface: #1d2026; --text: #ebe8e2; --muted: #a7a29a; --line: #2e323a;
-  --accent: #8db6e6; --on-accent: #10151c; --code-bg: #262a31; --note-bg: #2a2519; --note-line: #5a4a26;
+  --bg: #27486f; --water-top: #173147; --water-mid: #2c5582; --water-deep: #5593c4;
+  --surface: #16324a; --text: #eef6fc; --muted: #b8d0e4; --line: #2f587a;
+  --accent: #9fd8ff; --on-accent: #0c2436; --code-bg: #10283b; --note-bg: #1a3d58; --note-line: #3e6f96;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--text);
+  margin: 0; color: var(--text);
+  /* as in the night pool wallpaper: dark at the top, lit water below */
+  background: var(--bg) linear-gradient(180deg, var(--water-top) 0%, var(--water-mid) 45%, var(--water-deep) 100%) fixed;
   font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
 }
 a { color: var(--accent); }
@@ -117,9 +123,9 @@ footer { margin: 56px 0 40px; padding-top: 20px; border-top: 1px solid var(--lin
   <div class="grid">
     <div class="card"><h3>Your photo as the background</h3><p>Any photo becomes the Claude desktop app's background, behind the conversation in the Code tab.</p></div>
     <div class="card"><h3>A panel inside the app</h3><p>Type <code>/wallpaper</code>. Pick, make, edit or delete wallpapers without leaving the app.</p></div>
-    <div class="card"><h3>Moving wallpapers</h3><p>Claude looks at your photo and helps you add motion: swaying flowers and hair, glinting water, drifting mist, twinkling lights.</p></div>
+    <div class="card"><h3>Moving wallpapers</h3><p>Claude looks at your photo and helps you add motion: swaying flowers and hair, glinting water, drifting mist, twinkling lights. Water can slosh over the whole picture, and anything else you ask for, Claude draws.</p></div>
     <div class="card"><h3>macOS and Windows</h3><p>Nothing extra to install. The photo is converted with what the system already has: its JavaScript engine on macOS, Microsoft Edge with no window on Windows. Same converter, same result.</p></div>
-    <div class="card"><h3>Easy on your computer</h3><p>Motion comes in short gusts and the picture rests in between, which cuts the app's CPU use with a moving wallpaper by about 40%.</p></div>
+    <div class="card"><h3>Easy on your computer</h3><p>Motion comes in short gusts and the picture rests in between, which cuts the app's CPU use with a moving wallpaper by about 40%. (Ripple keeps moving.)</p></div>
     <div class="card"><h3>Context stickers</h3><p>Stick a battery, ring or capsule anywhere on your wallpaper. It fills with the context your conversation has used, green to amber to red. Or design your own with Claude.</p></div>
     <div class="card"><h3>Your photo as a sticker</h3><p>Cut the subject out of a photo (macOS 14+) and let it show the context. Select it and Claude (Opus 5.5) looks at the photo and designs from it: white petals that turn red as the context fills.</p></div>
     <div class="card"><h3>Motion on or off</h3><p>Each moving wallpaper has its own <strong>Motion on</strong> / <strong>Motion off</strong> button in the list. Off keeps the picture still; the motion stays saved.</p></div>

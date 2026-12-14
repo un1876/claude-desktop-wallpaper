@@ -1036,11 +1036,11 @@ async function drawPane($: Api, e: any): Promise<any> {
           {/* in a box of the picture's own height in rows: a picture sized only by its width is drawn taller on the
               desktop than the engine counts, and the end of the list could not be scrolled to with the wheel (12-15) */}
           {thumb && Svg ? <Box key={`thumb-${entry.id}`} width={cardW} height={thumbRows(thumb, cardW)}><Svg source={thumb} alt={entry.name} /></Box> : null}
-          <Button key={`use-${entry.id}`} variant={isCurrent ? 'primary' : undefined} onPress={async () => {
-            const line = home ? await useEntry($, home, entry.id) : ''
-            redraw($)
-            void line
-          }}>{`${isCurrent ? '● ' : ''}${entry.name}${motionOf(entry).length > 0 ? ' · moving' : ''}`}</Button>
+          {/* after the press: a wallpaper too large to move is made again first (a few seconds), which the press's
+              own short budget would cut off half done, leaving its editor open (12-15) */}
+          <Button key={`use-${entry.id}`} variant={isCurrent ? 'primary' : undefined} onPress={() => later($, async () => {
+            if (home) await useEntry($, home, entry.id)
+          })}>{`${isCurrent ? '● ' : ''}${entry.name}${motionOf(entry).length > 0 ? ' · moving' : ''}`}</Button>
           <Box flexDirection="row" gap={1} flexWrap="wrap">
           {entry.effects.length > 0 ? (
             <Button key={`motion-${entry.id}`} variant={entry.motionOff ? undefined : 'primary'} onPress={async () => {
@@ -1290,9 +1290,10 @@ async function drawPane($: Api, e: any): Promise<any> {
           })}>+ New wallpaper</Button>
           <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: 'wallpapers' })}>Close</Button>
         </Box>
-        {/* room at the end, as in the editor: the desktop draws buttons taller than the one row the engine counts,
-            about a row more for each row of cards */}
-        <Box key="list-end-room" height={4 + 3 * Math.ceil(entries.length / Math.max(1, Math.floor((body + 2) / (cardW + 2))))} />
+        {/* room at the end, as in the editor: the desktop draws a card's buttons taller and wider than the engine
+            counts (the name wraps, the row of Motion/Edit/Delete breaks onto more lines), so each row of cards is
+            several rows taller there; three a card row was not enough once the list was drawn again (12-15) */}
+        <Box key="list-end-room" height={6 + 6 * Math.ceil(entries.length / Math.max(1, Math.floor((body + 2) / (cardW + 2))))} />
       </Box>
     )
   }

@@ -409,7 +409,9 @@ export function convert(aspect: f64, zoom: f64, panX: f64, panY: f64, dim: f64, 
     let lo = 240, hi = min(1920, max(240, <i32>Math.round(<f64>srcW * zoom)))
     let found = false, fW = 0, fH = 0, fC = 0, fL = 0
     let fBuf = new Uint8Array(0)
-    for (let i = 0; i < 6 && hi - lo > 16; i++) {
+    // to the pixel: stopping within 16 px left up to about 14,000 characters of the budget unused on a detailed
+    // photo, which a moving picture needs (12-15)
+    for (let i = 0; i < 12 && hi - lo > 1; i++) {
       const w = <i32>Math.round(<f64>(lo + hi) / 2)
       framed(aspect, zoom, px, py, dim, w); encode(counts[c], layerBudget, maxLayers, budget)
       if (resFits) { found = true; fW = resW; fH = resH; fC = resColours; fL = resLayers; fBuf = buf.slice(0, len); lo = w } else hi = w

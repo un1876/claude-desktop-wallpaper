@@ -102,6 +102,8 @@ type Edit = {
   win?: { w: number; h: number } | null
   /** Characters the last conversion left for stickers. */
   stickerRoom?: number
+  // characters the photo gives up so its motion fits in one moving picture (fitMotion)
+  motionRoom?: number
   /** The chat that designs a sticker with Claude, the design it wrote last, and the text in its box. */
   designChat?: Line[]
   designDraft?: Drawn
@@ -530,7 +532,7 @@ async function reconvert($: Api, e: Edit): Promise<void> {
   const f = e.frame
   const chars = stickerChars(e)
   e.stickerRoom = chars
-  const bmp = `${w}/edit.bmp`, room = roomFor(chars, e.moving)
+  const bmp = `${w}/edit.bmp`, room = roomFor(chars + (e.moving ? e.motionRoom ?? 0 : 0), e.moving)
   // on macOS the converter runs outside Claude Code (host.ts convertOutside); a failure there answers { error }
   const out = await convertOutside($, { op: 'convert', bmp, frame: f, moving: e.moving, room })
   const { result, info }: { result?: Converted; info: Awaited<ReturnType<typeof convertPhoto>>['info'] } = !out
@@ -550,6 +552,26 @@ async function reconvert($: Api, e: Edit): Promise<void> {
     e.result = undefined
     e.note = info.error ?? 'This photo is too detailed to convert. Zoom in or pick another.'
   }
+}
+
+// The app moves a background only when it is one SVG of at most MAX_CHARS characters, and the photo is converted
+// to fill nearly all of that, so many effects (or a big custom one) and a sticker can push the moving picture over
+// it; then the wallpaper could be saved but not put on (12-15: Wallpaper 6, 134,252 characters). Instead the photo
+// is converted again a little simpler until the picture with its motion and stickers fits.
+// Returns whether it fits and whether the photo was made simpler.
+async function fitMotion($: Api, e: Edit): Promise<{ fits: boolean; simpler: boolean }> {
+  let simpler = false
+  if (!e.moving || !e.effects?.length) return { fits: true, simpler }
+  for (let i = 0; i < 4 && e.result; i++) {
+    const still = e.result.svg.replace(/^<svg /, `<svg data-glass="${e.gblur} ${e.gop}" `)
+    const svg = dressed(withMotion(still, e.effects, e.quality), e.stickers)
+    const over = svg.length - MAX_CHARS
+    if (over <= 0) return { fits: !problemWith(svg), simpler }
+    e.motionRoom = (e.motionRoom ?? 0) + over + 1500
+    await reconvert($, e)
+    simpler = true
+  }
+  return { fits: false, simpler }
 }
 
 // loads a photo into the editor with the given settings (editing a saved wallpaper) or the defaults
@@ -601,6 +623,9 @@ async function editEntry($: Api, home: string, id: string): Promise<string> {
 async function saveEdit($: Api, home: string, asNew = false): Promise<string> {
   const e = edit
   if (!e?.result) return 'Nothing to save.'
+  // the saved picture must fit with its motion, or it could not be put on the background
+  await fitMotion($, e)
+  if (!e.result) return 'Nothing to save.'
   const svg = e.result.svg.replace(/^<svg /, `<svg data-glass="${e.gblur} ${e.gop}" `)
   const entries = await listEntries($, home)
   const old = !asNew && e.entryId ? entries.find(x => x.id === e.entryId) : undefined
@@ -734,6 +759,9 @@ async function draftSuggestion($: Api, e: Edit): Promise<void> {
 let beforePreview: string | undefined
 let beforeBare: Bare | undefined
 async function previewEdit($: Api, e: Edit, quiet = false): Promise<void> {
+  if (!e.result) return
+  const fit = await fitMotion($, e)
+  if (fit.simpler && fit.fits) (e.chat ??= []).push({ who: 'claude', text: 'The photo was converted a little simpler so all of this motion fits in one moving picture.' })
   if (!e.result) return
   const still = e.result.svg.replace(/^<svg /, `<svg data-glass="${e.gblur} ${e.gop}" `)
   const saved = e.entryId ? (await listEntries($, homeDir())).find(x => x.id === e.entryId)?.stickers : undefined
@@ -919,6 +947,9 @@ async function deleteEntry($: Api, home: string, id: string): Promise<void> {
   if (edit?.entryId === id) edit = undefined
 }
 
+// set while a wallpaper too large to move is made again, so its second try is not repaired again
+let repairing = false
+
 // puts a saved wallpaper (its picture with its motion) on the background
 async function useEntry($: Api, home: string, id: string): Promise<string> {
   const entry = (await listEntries($, home)).find(e => e.id === id)
@@ -927,6 +958,17 @@ async function useEntry($: Api, home: string, id: string): Promise<string> {
   const plain = motionOf(entry).length > 0 ? withMotion(base, motionOf(entry), entry.quality) : base
   const svg = dressed(plain, entry.stickers)
   const problem = problemWith(svg)
+  // a moving wallpaper saved too large for the app (before fitMotion, 12-15) is made again from its kept photo,
+  // a little simpler, and saved over itself, rather than refused
+  if (problem && svg.length > MAX_CHARS && entry.photo && !repairing) {
+    repairing = true
+    try {
+      await editEntry($, home, id)
+      if (edit?.entryId === id && edit.result) return await saveEdit($, home)
+    } finally {
+      repairing = false
+    }
+  }
   if (problem) return problem
   await $.fs.write(`${workDir()}/base.svg`, base)
   picture = svg
@@ -958,6 +1000,12 @@ function inputSlack(value: string, rows: number, cols: number): number {
   return Math.max(0, lines - rows) + 3
 }
 
+// rows a picture takes at a width in cells, a cell being about twice as tall as it is wide
+function thumbRows(svg: string, cols: number): number {
+  const { W, H } = sizeOf(svg)
+  return Math.max(2, Math.round((cols * H) / Math.max(1, W) / 2))
+}
+
 // the Wallpapers panel: the editor while a wallpaper is open, else the library
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function drawPane($: Api, e: any): Promise<any> {
@@ -985,7 +1033,9 @@ async function drawPane($: Api, e: any): Promise<any> {
       const isCurrent = entry.id === current
       cards.push(
         <Box key={entry.id} flexDirection="column" gap={1} width={cardW}>
-          {thumb && Svg ? <Svg source={thumb} alt={entry.name} /> : null}
+          {/* in a box of the picture's own height in rows: a picture sized only by its width is drawn taller on the
+              desktop than the engine counts, and the end of the list could not be scrolled to with the wheel (12-15) */}
+          {thumb && Svg ? <Box key={`thumb-${entry.id}`} width={cardW} height={thumbRows(thumb, cardW)}><Svg source={thumb} alt={entry.name} /></Box> : null}
           <Button key={`use-${entry.id}`} variant={isCurrent ? 'primary' : undefined} onPress={async () => {
             const line = home ? await useEntry($, home, entry.id) : ''
             redraw($)
@@ -1240,6 +1290,9 @@ async function drawPane($: Api, e: any): Promise<any> {
           })}>+ New wallpaper</Button>
           <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: 'wallpapers' })}>Close</Button>
         </Box>
+        {/* room at the end, as in the editor: the desktop draws buttons taller than the one row the engine counts,
+            about a row more for each row of cards */}
+        <Box key="list-end-room" height={4 + 3 * Math.ceil(entries.length / Math.max(1, Math.floor((body + 2) / (cardW + 2))))} />
       </Box>
     )
   }
@@ -1417,8 +1470,10 @@ export const register: Register = on => {
     // a custom drawing the background would refuse goes back to Claude with the reason, to draw again
     const refused = effects.map((fx, k) => fx.kind === 'custom' && customProblem(fx) ? `effect ${k + 1}: ${customProblem(fx)}` : '').filter(Boolean)
     if (refused.length) return { result: `Not applied: ${refused.join('; ')}. Draw it again within the custom rules.` }
-    const problem = problemWith(dressed(withMotion(base, effects, entry.quality), entry.stickers))
-    if (problem) return { result: problem }
+    const full = dressed(withMotion(base, effects, entry.quality), entry.stickers)
+    const problem = problemWith(full)
+    // too large only: useEntry makes the photo again a little simpler so the motion fits
+    if (problem && !(full.length > MAX_CHARS && entry.photo)) return { result: problem }
     // motion asked for in the conversation plays, even where it was switched off in the list
     await saveEntry($, home, { ...entry, effects, motionOff: undefined })
     return { result: await useEntry($, home, entry.id) }

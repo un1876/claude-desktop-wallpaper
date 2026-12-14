@@ -1,7 +1,7 @@
 // Redraws a photo as an SVG the Claude desktop app can use as a background.
 //
 // The app draws backgrounds from SVG alone and drops embedded images, so the photo becomes horizontal
-// runs of colour: one stroked path per palette colour. The work is done by bin/convert.wasm (built from
+// runs of colour: one stroked path per palette colour. The work is done by helpers/convert.wasm (built from
 // tools/convert.wasm.ts): a hook may compute for 10 seconds of its own time, which the plugin's script
 // runtime can't convert a photo in, while WebAssembly runs at native speed on every platform.
 
@@ -62,7 +62,7 @@ let compiled: Promise<WebAssembly.Module> | undefined
 // a fresh instance per photo: its memory (about 65 MB for a 1600 px photo) goes when it is dropped
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function open($: any, bmp: string): Promise<Wasm | string> {
-  compiled ??= $.wasm.compile('../bin/convert.wasm')
+  compiled ??= $.wasm.compile('../helpers/convert.wasm')
   const module = await compiled!
   const instance = new WebAssembly.Instance(module, { env: { abort() { throw new Error('the converter stopped') } } })
   const x = instance.exports as unknown as Wasm

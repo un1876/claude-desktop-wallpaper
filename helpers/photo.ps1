@@ -100,7 +100,7 @@ switch ($cmd) {
     }
   }
   'edge' {
-    # Edge with no window, for bin/convert.html: msedge.exe hands off to another process and returns at once, so
+    # Edge with no window, for helpers/convert.html: msedge.exe hands off to another process and returns at once, so
     # it is started here and waited for, its page written to a file (12-13, measured by the Windows session)
     $argsLine = '--headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --disable-sync ' +
       "`"--user-data-dir=$($a[2])`" --allow-file-access-from-files --virtual-time-budget=60000 --dump-dom `"$($a[3])`""

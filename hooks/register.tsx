@@ -13,7 +13,7 @@ import { artOf, dress, figure, fromTemplate, labelOf, readDesign, roomFor, SHOWS
 // `/wallpaper` opens the Wallpapers panel. Its home screen is the library of saved wallpapers; "+ New
 // wallpaper" and Edit open the editor in the same panel. The editor picks a photo with the system's file
 // dialog, decodes it with the system's tools (host.ts: sips on macOS, PowerShell on Windows) and redraws it
-// as runs of colour in WebAssembly (convert.ts, bin/convert.wasm). With Motion on, Claude reads the photo once (the `wallpaper_analysis` tool) and
+// as runs of colour in WebAssembly (convert.ts, helpers/convert.wasm). With Motion on, Claude reads the photo once (the `wallpaper_analysis` tool) and
 // a small chat in the panel turns that reading into motion, which can be tried on the background before
 // it is saved.
 //

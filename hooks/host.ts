@@ -1,7 +1,7 @@
 // The few steps that need the operating system: choosing a photo, decoding and resizing it, cropping
 // the part Claude looks at, copying a file and moving files to the Trash.
 //
-// On macOS they use the Mac's own tools (osascript's file dialog, sips, cp, mv); on Windows, bin/photo.ps1
+// On macOS they use the Mac's own tools (osascript's file dialog, sips, cp, mv); on Windows, helpers/photo.ps1
 // in Windows PowerShell 5.1 with System.Drawing, which every Windows 10 and 11 has. Paths are written with
 // forward slashes on both, which Windows accepts.
 
@@ -38,9 +38,9 @@ export async function canMakeWallpapers($: Api): Promise<string | undefined> {
   return 'Making wallpapers needs macOS or Windows (a file dialog and an image decoder). Saved wallpapers still work here.'
 }
 
-// runs bin/photo.ps1; -ExecutionPolicy Bypass lets an unsigned script run without changing the machine's policy
+// runs helpers/photo.ps1; -ExecutionPolicy Bypass lets an unsigned script run without changing the machine's policy
 function ps($: Api, args: string[], timeoutMs = 60000) {
-  return $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/bin/photo.ps1`, ...args], { timeoutMs })
+  return $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/helpers/photo.ps1`, ...args], { timeoutMs })
 }
 
 /**
@@ -49,11 +49,26 @@ function ps($: Api, args: string[], timeoutMs = 60000) {
  * @returns The photo's path, or an empty string if they cancelled.
  */
 export async function pickPhoto($: Api): Promise<string> {
+  // the platform is asked again here: a plugin uploaded to Claude may be started without session.start having
+  // run hostInit, and then it would try the Mac dialog on Windows and read the failure as a cancel
+  const { platform } = await $.session.info()
+  if (platform === 'windows') windows = true
+  const t0 = Date.now()
   // the dialog waits for the person, so the call may take minutes
   const run = windows
     ? await ps($, ['pick'], 600000)
     : await $.process.run(['osascript', '-e', 'POSIX path of (choose file of type {"public.image"} with prompt "Choose a photo for the background")'], { timeoutMs: 600000 })
-  return run.exitCode === 0 ? run.stdout.trim() : ''
+  if (!windows) return run.exitCode === 0 ? run.stdout.trim() : ''
+  // on Windows a cancel exits 0 with nothing printed after the person closed the dialog, so a failure, or an
+  // empty answer sooner than anyone could press Cancel, is shown in the panel rather than read as "no photo
+  // chosen" (12-15: the dialog never appeared on a new PC and nothing said why)
+  const ms = Date.now() - t0
+  const out = run.exitCode === 0 ? run.stdout.trim() : ''
+  if (run.exitCode !== 0 || (!out && ms < 1500)) {
+    const said = (run.stderr || run.stdout).trim().replace(/\s+/g, ' ').slice(0, 240)
+    throw new Error(`the photo dialog did not open (${platform}, exit ${run.exitCode}, ${ms} ms, ${$.plugin.root}): ${said || 'no message'}`)
+  }
+  return out
 }
 
 /**
@@ -77,7 +92,7 @@ export async function preparePhoto($: Api, photo: string, bmp: string, jpg: stri
 export const canCutOut = (): boolean => !windows
 
 /**
- * Cuts the main subject out of a photo (bin/cutout.js, macOS Vision) and saves it as a BMP that keeps the
+ * Cuts the main subject out of a photo (helpers/cutout.js, macOS Vision) and saves it as a BMP that keeps the
  * transparency, at most `side` pixels on its long side.
  *
  * @param png - Where the full-size cut-out goes; `bmp` is made from it.
@@ -85,7 +100,7 @@ export const canCutOut = (): boolean => !windows
  */
 export async function cutOut($: Api, photo: string, png: string, bmp: string, side: number): Promise<string | undefined> {
   if (windows) return 'Cutting out a photo needs macOS.'
-  const run = await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/bin/cutout.js`, photo, png], { timeoutMs: 60000 })
+  const run = await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/helpers/cutout.js`, photo, png], { timeoutMs: 60000 })
   if (run.exitCode !== 0) {
     // osascript writes "…: execution error: Error: <message> (-2700)"
     const said = /Error: ([^(\n]+)/.exec(run.stderr)?.[1]?.trim()
@@ -163,21 +178,21 @@ export async function runIsolated($: Api, script: string, work: string): Promise
 }
 
 /**
- * Runs bin/convert.wasm outside Claude Code (bin/convert.js): inside Claude Code 2.1.345 the plugin's
+ * Runs helpers/convert.wasm outside Claude Code (helpers/convert.js): inside Claude Code 2.1.345 the plugin's
  * WebAssembly ran about 23 times slower on macOS and slower still on Windows, so one conversion outran the time a
  * handler may take and the engine unloaded the plugin (12-12).
  *
- * On macOS it runs in the JavaScript engine that comes with macOS (jsc), which may read only the plugin's bin
+ * On macOS it runs in the JavaScript engine that comes with macOS (jsc), which may read only the plugin's helpers folder
  * folder and the photo, writes nothing, reaches no network and is stopped after 60 seconds. On Windows it runs in
- * Microsoft Edge with no window (bin/convert.html), which every Windows 10 and 11 has, with a profile of its own
+ * Microsoft Edge with no window (helpers/convert.html), which every Windows 10 and 11 has, with a profile of its own
  * under the work folder; the page reads only the files the job names.
  *
- * @param job - What bin/convert.js takes, without `wasm`.
+ * @param job - What helpers/convert.js takes, without `wasm`.
  * @returns What it printed, parsed, or `{ error }` if it failed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function convertOutside($: Api, job: Record<string, unknown> & { bmp: string }): Promise<any> {
-  const bin = `${String($.plugin.root).replace(/\\/g, '/')}/bin`
+  const bin = `${String($.plugin.root).replace(/\\/g, '/')}/helpers`
   if (windows) return convertInEdge($, bin, job)
   const q = (p: string) => JSON.stringify(p)
   const profile = '(version 1)(allow default)(deny network*)(deny file-write*)(deny process-fork)' +
@@ -212,7 +227,7 @@ function fileUrl(path: string): string {
   return 'file:///' + parts.map((p, i) => (i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join('/')
 }
 
-// bin/convert.html in Edge with no window: dump-dom prints the page once the conversion has written its result
+// helpers/convert.html in Edge with no window: dump-dom prints the page once the conversion has written its result
 // into it (--virtual-time-budget lets the page's asynchronous start finish first). Measured on Windows 12-13:
 // about 3 s in all, Edge's start included
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -221,7 +236,7 @@ async function convertInEdge($: Api, bin: string, job: Record<string, unknown>):
   if (!edge) return { error: 'Making a wallpaper on Windows needs Microsoft Edge, which was not found.' }
   const url = `${fileUrl(`${bin}/convert.html`)}?job=${encodeURIComponent(JSON.stringify({ ...job, wasm: `${bin}/convert.wasm` }))}`
   const started = Date.now()
-  // msedge.exe returns before the page is done, so bin/photo.ps1 starts it and waits (its `edge` command)
+  // msedge.exe returns before the page is done, so helpers/photo.ps1 starts it and waits (its `edge` command)
   const work = `${home}/.claude/wallpapers/.work`
   const run = await ps($, ['edge', edge.replace(/\//g, '\\'), `${work}/edge`, url, `${work}/edge-out.html`], 90000).catch(() => undefined)
   if (!run) return { error: 'The converter took too long.' }

@@ -2,7 +2,7 @@
 // wallpaper itself, the app takes no embedded images, so the photo becomes horizontal runs of colour, one
 // stroked path per palette colour, and the transparent pixels are simply left out.
 //
-// Everything here works on bytes and text; the cutting out is bin/cutout.js (macOS Vision), run by host.ts.
+// Everything here works on bytes and text; the cutting out is helpers/cutout.js (macOS Vision), run by host.ts.
 
 import type { Pixels } from './convert'
 

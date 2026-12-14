@@ -1,11 +1,11 @@
-// Runs bin/convert.wasm outside Claude Code, where it runs at native speed.
+// Runs helpers/convert.wasm outside Claude Code, where it runs at native speed.
 //
 // Inside Claude Code 2.1.345 the plugin's WebAssembly runs about 23 times slower than outside it on macOS, and
 // slower still on Windows: one conversion ran past the 10 seconds a plugin's handler may run, and the engine
 // unloaded the plugin before the editor opened (12-12). host.ts convertOutside runs this file:
 //   macOS:   with the JavaScript engine that comes with macOS (jsc), in a sandbox that may read only this folder
 //            and the photo, write nothing and reach no network: jsc convert.js -- '<job as JSON>'
-//   Windows: in Microsoft Edge with no window, loaded by bin/convert.html, which gives it the same readFile and
+//   Windows: in Microsoft Edge with no window, loaded by helpers/convert.html, which gives it the same readFile and
 //            print the jsc shell has
 //
 // The job: { wasm, bmp, op: 'overview', width }                → { svg }

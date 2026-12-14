@@ -1,10 +1,10 @@
-// The photo conversion of hooks/convert.ts, in AssemblyScript, compiled to bin/convert.wasm.
+// The photo conversion of hooks/convert.ts, in AssemblyScript, compiled to helpers/convert.wasm.
 //
 // A plugin hook may compute for 10 seconds of its own time, and the conversion runs the encoder up to
 // about 28 times in a binary search, which takes far longer than that in the plugin's script runtime.
 // WebAssembly runs at native speed inside the plugin on every platform, so no outside program is needed.
 //
-// Build: npx asc tools/convert.wasm.ts -o bin/convert.wasm -O3 --runtime minimal --noAssert (assemblyscript 0.27)
+// Build: npx asc tools/convert.wasm.ts -o helpers/convert.wasm -O3 --runtime minimal --noAssert (assemblyscript 0.27)
 // The host makes a new instance for each photo, so the minimal runtime never needs to collect garbage.
 //
 // The host writes a BMP, base64 encoded, at `input(n)` and calls `load(n)`; `convert` or `overview` then

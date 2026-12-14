@@ -947,6 +947,17 @@ function lookOf(svg: string): ThemeSetArgs {
   return { backdrop: { scene: SCENE, glass: { blur, opacity } } }
 }
 
+// rows the desktop draws for an Input past the engine's own count: the desktop wraps the text inside the box and
+// grows it to fit, while the engine counts only `rows`, and the box's frame and its button take a few rows more.
+// The end of the editor gets this much room, or its last rows (Save, Cancel) cannot be scrolled to (12-12, 12-15:
+// a seven-part reading of the photo pushed them out of reach again)
+function inputSlack(value: string, rows: number, cols: number): number {
+  const w = Math.max(10, cols - 6)
+  const cells = (line: string): number => [...line].reduce((n, c) => n + ((c.codePointAt(0) ?? 0) >= 0x1100 ? 2 : 1), 0)
+  const lines = value.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(cells(line) / w)), 0)
+  return Math.max(0, lines - rows) + 3
+}
+
 // the Wallpapers panel: the editor while a wallpaper is open, else the library
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function drawPane($: Api, e: any): Promise<any> {
@@ -1202,8 +1213,10 @@ async function drawPane($: Api, e: any): Promise<any> {
           <Button key="cancel" onPress={async () => { edit = undefined; await endPreview($); if (picture) await $.theme.set(lookOf(picture)); redraw($) }}>Cancel</Button>
         </Box>
         {/* room at the end: the engine scrolls the pane by its own count of rows, and the desktop draws text boxes
-            and pictures taller than that count, so the last rows (Save, Cancel) could not be scrolled to (12-12) */}
-        <Box key="end-room" height={10} />
+            and pictures taller than that count, so the last rows (Save, Cancel) could not be scrolled to (12-12);
+            the text boxes grow with what is in them, so the room does too (inputSlack) */}
+        <Box key="end-room" height={10 + inputSlack(e2.name ?? '', 1, body) + inputSlack('', 4, body) +
+          (e2.moving && e2.analysis?.length ? inputSlack(readingOf(e2), Math.min(10, Math.max(4, e2.analysis.length + 1)), body) + inputSlack(e2.draft ?? '', 4, body) : 0)} />
       </Box>
     ) : null
     // the editor replaces the list while a wallpaper is open; Back, Cancel and saving return to the list

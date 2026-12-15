@@ -167,9 +167,26 @@ let bare: Bare | undefined
 async function publish($: Api, shown: Bare | undefined): Promise<void> {
   bare = shown
   shownRev = Date.now()
-  await $.store.set('shownSvg', shown?.svg ?? '')
+  await keepPicture($, 'shownSvg', shown?.svg ?? '')
   await $.store.set('shownStickers', shown?.stickers ?? [])
   await $.store.set('shownRev', shownRev)
+}
+
+// The store holds 4 MiB in all, and a sharp still is some 2,000,000 characters, kept twice (the background and
+// what is handed to the other sessions), so a picture past STORE_MAX goes to a file and the store keeps its path
+const STORE_MAX = 400000
+async function keepPicture($: Api, key: 'svg' | 'shownSvg', svg: string): Promise<void> {
+  if (svg.length <= STORE_MAX) { await $.store.set(key, svg); return }
+  const file = `${workDir()}/${key}.svg`
+  await $.fs.write(file, svg)
+  await $.store.set(key, { file, at: Date.now() })
+}
+async function pictureFrom($: Api, key: 'svg' | 'shownSvg'): Promise<string | undefined> {
+  const kept = (await $.store.get(key)) as unknown
+  if (typeof kept === 'string') return kept
+  const file = (kept as { file?: unknown } | undefined)?.file
+  if (typeof file !== 'string') return undefined
+  return $.fs.read(file).then((t: unknown) => String(t), () => undefined)
 }
 
 async function takeShown($: Api): Promise<void> {
@@ -178,8 +195,8 @@ async function takeShown($: Api): Promise<void> {
   shownRev = rev
   // a picture this session is trying on stays until its editor is done
   if (beforePreview !== undefined) return
-  const svg = await $.store.get('shownSvg')
-  if (typeof svg !== 'string') return
+  const svg = await pictureFrom($, 'shownSvg')
+  if (svg === undefined) return
   const stickers = ((await $.store.get('shownStickers')) ?? []) as Sticker[]
   // this session's own figure, and the designs as they are now (another session may have changed one)
   await readContext($)
@@ -191,6 +208,7 @@ async function takeShown($: Api): Promise<void> {
   } else {
     bare = { svg, stickers }
     picture = dressed(svg, stickers)
+    await setUnderlay($, await $.store.get('current'), picture).catch(() => undefined)
     await $.theme.set(lookOf(picture))
   }
   redraw($)
@@ -492,7 +510,7 @@ async function redrawStickers($: Api, always = false): Promise<void> {
   const full = dressed(plain, entry.stickers)
   if (problemWith(full)) return
   bare = { svg: plain, stickers: entry.stickers }
-  await $.store.set('svg', full)
+  await keepPicture($, 'svg', full)
   thumbs.delete(entry.id)
   if (full.includes('data-motion="1"')) {
     // the next gust starts from the new picture, and what shows now takes it at once
@@ -527,6 +545,10 @@ function addSticker(e: Edit, art: string): void {
   e.stickerRev = (e.stickerRev ?? 0) + 1
 }
 
+// how wide (in the picture's cells) the small picture is that the converter makes with each conversion, for the
+// editor and the list, as wide as the one shrunk inside Claude Code before (thumbnail 160)
+const PREVIEW_CHARS = 160
+
 async function reconvert($: Api, e: Edit): Promise<void> {
   const w = workDir()
   const f = e.frame
@@ -534,7 +556,7 @@ async function reconvert($: Api, e: Edit): Promise<void> {
   e.stickerRoom = chars
   const bmp = `${w}/edit.bmp`, room = roomFor(chars + (e.moving ? e.motionRoom ?? 0 : 0), e.moving)
   // on macOS the converter runs outside Claude Code (host.ts convertOutside); a failure there answers { error }
-  const out = await convertOutside($, { op: 'convert', bmp, frame: f, moving: e.moving, room })
+  const out = await convertOutside($, { op: 'convert', bmp, frame: f, moving: e.moving, room, preview: PREVIEW_CHARS })
   const { result, info }: { result?: Converted; info: Awaited<ReturnType<typeof convertPhoto>>['info'] } = !out
     ? await convertPhoto($, bmp, f, e.moving, room)
     : out.info ? out : { info: { panX: f.panX, panY: f.panY, srcW: 0, srcH: 0, ms: 0, error: String(out.error) } }
@@ -545,7 +567,9 @@ async function reconvert($: Api, e: Edit): Promise<void> {
     const svg = result.svg
     e.result = result
     // the surface keeps an Svg it has drawn under the same key, so the key changes with each result
-    e.preview = thumbnail(svg, 160)
+    // a sharp still is some 2,000,000 characters, too many to shrink inside Claude Code, so the converter makes
+    // the preview with it; the converter inside Claude Code (no outside one) still has the picture shrunk here
+    e.preview = result.preview ?? thumbnail(svg, 160)
     e.rev += 1
     e.note = undefined
   } else {
@@ -599,12 +623,14 @@ async function loadPhoto($: Api, path: string, base: Partial<Edit> = {}): Promis
   return e.result ? `Photo loaded (${e.ms ?? 0} ms).` : (e.note ?? 'Not converted.')
 }
 
-async function choosePhoto($: Api, given?: string): Promise<string> {
+// `moving`: the choice made first (12-15): with motion the picture is one SVG of the app's 131,072 characters;
+// a photo alone is drawn as many stacked layers, several times sharper
+async function choosePhoto($: Api, given?: string, moving = true): Promise<string> {
   const unsupported = await canMakeWallpapers($)
   if (unsupported) return unsupported
   const path = given ?? (await pickPhoto($))
   if (!path) return 'No photo chosen.'
-  return loadPhoto($, path)
+  return loadPhoto($, path, { moving })
 }
 
 // reopens a saved wallpaper in the editor with the photo and settings it was made with
@@ -636,6 +662,8 @@ async function saveEdit($: Api, home: string, asNew = false): Promise<string> {
   const entry: Entry = { id, name: e.name?.trim() || old?.name || `Wallpaper ${entries.length + 1}`, effects, photo: `${id}.photo.jpg`, settings, analysis: e.analysis ?? old?.analysis, analysisText: e.analysisText ?? old?.analysisText, stickers: e.stickers?.length ? e.stickers : undefined, motionOff: effects.length > 0 ? old?.motionOff : undefined, quality: effects.length > 0 && e.quality !== undefined && e.quality !== DEFAULT_QUALITY ? e.quality : undefined }
   await copyFile($, `${workDir()}/edit-photo.jpg`, `${libDir(home)}/${id}.photo.jpg`)
   await saveEntry($, home, entry, svg)
+  // the list's picture, so a sharp still is not shrunk inside Claude Code each time the list is drawn
+  if (e.preview) await $.fs.write(`${libDir(home)}/${id}.thumb.svg`, e.preview)
   thumbs.delete(id)
   beforePreview = undefined
   const line = await useEntry($, home, id)
@@ -937,7 +965,7 @@ async function deleteDesign($: Api, e: Edit | undefined, id: string): Promise<vo
 let confirmDelete: string | undefined
 async function deleteEntry($: Api, home: string, id: string): Promise<void> {
   const files = []
-  for (const ext of ['svg', 'json', 'photo.jpg']) {
+  for (const ext of ['svg', 'json', 'photo.jpg', 'thumb.svg']) {
     const path = `${libDir(home)}/${id}.${ext}`
     if (await $.fs.exists(path)) files.push({ path, name: `wallpaper-${id}.${ext}` })
   }
@@ -949,6 +977,20 @@ async function deleteEntry($: Api, home: string, id: string): Promise<void> {
 
 // set while a wallpaper too large to move is made again, so its second try is not repaired again
 let repairing = false
+
+// the small picture saved with a sharp still (<id>.thumb.svg), drawn under its layers while they load; kept with
+// the first layer of the picture it belongs to (stickers add a layer of their own and change with the context), so
+// another picture, tried on in the editor or taken from another session, never gets it
+let underlay: { first: string; svg: string } | undefined
+// the background last drawn for a still of several layers, answered again while nothing in it changes
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let stillTree: { picture: string; under: string | undefined; tree: any } | undefined
+async function setUnderlay($: Api, id: unknown, of: string | undefined): Promise<void> {
+  underlay = undefined
+  if (typeof id !== 'string' || !of || layersOf(of).length < 3) return
+  const file = `${libDir(homeDir())}/${id}.thumb.svg`
+  if (await $.fs.exists(file)) underlay = { first: layersOf(of)[0] ?? '', svg: String(await $.fs.read(file)) }
+}
 
 // puts a saved wallpaper (its picture with its motion) on the background
 async function useEntry($: Api, home: string, id: string): Promise<string> {
@@ -972,7 +1014,8 @@ async function useEntry($: Api, home: string, id: string): Promise<string> {
   if (problem) return problem
   await $.fs.write(`${workDir()}/base.svg`, base)
   picture = svg
-  await $.store.set('svg', svg)
+  await setUnderlay($, id, svg)
+  await keepPicture($, 'svg', svg)
   await $.store.set('current', id)
   await $.theme.set(lookOf(svg))
   await publish($, { svg: plain, stickers: entry.stickers })
@@ -1027,8 +1070,11 @@ async function drawPane($: Api, e: any): Promise<any> {
     for (const entry of entries) {
       let thumb = thumbs.get(entry.id)
       if (!thumb && home) {
-        thumb = dressed(thumbnail(await $.fs.read(`${libDir(home)}/${entry.id}.svg`)), entry.stickers)
-        thumbs.set(entry.id, thumb)
+        // the small picture saved with it (saveEdit); one saved before has the picture itself shrunk here
+        const pre = `${libDir(home)}/${entry.id}.thumb.svg`
+        const made: string = dressed(await $.fs.exists(pre) ? String(await $.fs.read(pre)) : thumbnail(await $.fs.read(`${libDir(home)}/${entry.id}.svg`)), entry.stickers)
+        thumb = made
+        thumbs.set(entry.id, made)
       }
       const isCurrent = entry.id === current
       cards.push(
@@ -1099,7 +1145,8 @@ async function drawPane($: Api, e: any): Promise<any> {
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" gap={2} flexWrap="wrap">
           <Button key="back" onPress={async () => { edit = undefined; await endPreview($); redraw($) }}>← Back</Button>
-          <Text bold>{e2.entryId ? `Edit · ${e2.name ?? ''}` : 'New wallpaper'}</Text>
+          {/* the name shows here as soon as it is set, so Set is seen to work (it was kept, but nothing showed, 12-15) */}
+          <Text bold>{`${e2.entryId ? 'Edit' : 'New wallpaper'}${e2.name?.trim() ? ` · ${e2.name.trim()}` : ''}`}</Text>
         </Box>
         <Input key="new-name" label="Name" placeholder="e.g. Flowers in the wind" value={e2.name ?? ''} submitLabel="Set" onInput={(v: string) => { e2.name = v }} onSubmit={(v: string) => { e2.name = v; redraw($) }} />
         <Box flexDirection="row" gap={2} flexWrap="wrap">
@@ -1283,17 +1330,22 @@ async function drawPane($: Api, e: any): Promise<any> {
         {problem ? <Text color="warning">{problem}</Text> : null}
         {entries.length === 0 ? <Text>No saved wallpapers yet.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>{cards}</Box>}
         <Box flexDirection="row" gap={2} flexWrap="wrap">
+          {/* the first choice: motion, or the photo alone drawn as sharp as the app allows */}
           <Button key="new" onPress={() => later($, async () => {
             let line: string
-            try { line = await choosePhoto($) } catch (err) { line = `Failed: ${err instanceof Error ? err.message : String(err)}` }
+            try { line = await choosePhoto($, undefined, true) } catch (err) { line = `Failed: ${err instanceof Error ? err.message : String(err)}` }
             await $.store.set('chooseNote', { at: Date.now(), line, ms: edit?.ms })
-          })}>+ New wallpaper</Button>
+          })}>+ New moving wallpaper</Button>
+          <Button key="new-still" onPress={() => later($, async () => {
+            let line: string
+            try { line = await choosePhoto($, undefined, false) } catch (err) { line = `Failed: ${err instanceof Error ? err.message : String(err)}` }
+            await $.store.set('chooseNote', { at: Date.now(), line, ms: edit?.ms })
+          })}>+ New photo wallpaper (sharpest, no motion)</Button>
           <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: 'wallpapers' })}>Close</Button>
         </Box>
-        {/* room at the end, as in the editor: the desktop draws a card's buttons taller and wider than the engine
-            counts (the name wraps, the row of Motion/Edit/Delete breaks onto more lines), so each row of cards is
-            several rows taller there; three a card row was not enough once the list was drawn again (12-15) */}
-        <Box key="list-end-room" height={6 + 6 * Math.ceil(entries.length / Math.max(1, Math.floor((body + 2) / (cardW + 2))))} />
+        {/* a little room at the end; the large room tried on 12-15 answered a copy of the plugin uploaded to the
+            account that ran beside this one, not this list, and left the wheel going past the last row */}
+        <Box key="list-end-room" height={2} />
       </Box>
     )
   }
@@ -1380,8 +1432,8 @@ export const register: Register = on => {
     await $.command.register({ name: 'wallpaper-off', description: 'Take the wallpaper off' })
     await ensureFolder($, workDir())
     await loadDesigns($, homeDir()).catch(() => undefined)
-    const stored = await $.store.get('svg')
-    picture = typeof stored === 'string' ? stored : undefined
+    picture = await pictureFrom($, 'svg')
+    await setUnderlay($, await $.store.get('current'), picture).catch(() => undefined)
     // what another session put on the background since, it takes up from here on (publish / takeShown)
     const rev = await $.store.get('shownRev')
     shownRev = typeof rev === 'number' ? rev : 0
@@ -1562,13 +1614,25 @@ export const register: Register = on => {
     if (!picture) return next(e)
     const { Box, Svg } = $.ui.resolve(e)
     const layers = layersOf(picture)
-    // one layer is drawn as one bare Svg, the only way the app animates a background; a two-layer still
-    // stacks its layers in a Box
+    // one layer is drawn as one bare Svg, the only way the app animates a background; a still stacks its layers
+    // in a Box
     if (layers.length === 1) return <Svg source={picture} alt="Your wallpaper" isInteractive />
-    return (
+    // A sharp still is up to 16 layers, and the desktop loads each again when it draws the background anew (a
+    // message sent, another session opened), so for a moment the picture showed in pieces (12-15). Under them
+    // lies the whole picture small, which shows at once and is covered as the layers come in; each layer keeps
+    // its key, so one that has not changed need not be loaded again
+    const under = underlay && underlay.first === layers[0] ? underlay.svg : undefined
+    // every redraw of the panel asks for the background again; the same picture answers with the very drawing
+    // it gave before, so a sharp still (some 2,000,000 characters) is not handed over and loaded anew each time
+    if (stillTree && stillTree.picture === picture && stillTree.under === under) return stillTree.tree
+    const tree = (
       <Box width="100%" height="100%" overflow="hidden">
-        {layers.map((source, k) => <Svg source={source} alt={k === 0 ? 'Your wallpaper' : 'More of the same picture'} />)}
+        {/* layers stack as images; one that animates over them does not play (12-15), so a moving picture is one SVG */}
+        {under ? <Svg key="under" source={under} alt="Your wallpaper, small" /> : null}
+        {layers.map((source, k) => <Svg key={`layer-${k}-${source.length}`} source={source} alt={k === 0 ? 'Your wallpaper' : 'More of the same picture'} />)}
       </Box>
     )
+    stillTree = { picture, under, tree }
+    return tree
   })
 }

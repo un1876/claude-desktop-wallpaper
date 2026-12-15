@@ -3,7 +3,7 @@
 import { parsePaths, sizeOf } from './motion'
 
 /** Most characters the app draws in one background, all layers together. */
-export const MAX_TOTAL = 262144
+export const MAX_TOTAL = 2100000
 /** Most characters the app draws in one SVG; a moving background must fit in one. */
 export const MAX_CHARS = 131072
 

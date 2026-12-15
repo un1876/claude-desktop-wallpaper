@@ -20,7 +20,7 @@ claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wall
 
 ## 배경 만들기
 
-1. **+ New wallpaper**로 사진을 고르고, **Zoom**을 올린 뒤 상자를 끌어 원하는 부분을 정합니다. 파란 띠는 세션 목록에 가려지는 부분입니다.
+1. **+ New moving wallpaper**(움직이는 배경)나 **+ New photo wallpaper**(움직임 없이 약 3배 선명)를 눌러 사진을 고르고, **Zoom**을 올린 뒤 상자를 끌어 원하는 부분을 정합니다. 파란 띠는 세션 목록에 가려지는 부분입니다.
 2. 움직이게 하려면 **Motion**을 켜고 **Analyze the photo**를 누릅니다. 어떻게 움직일지 Claude에게 말하고 배경에 띄워 봅니다. 원하는 움직임이 목록에 없으면 Claude가 직접 그리고, "더 잔잔하게"·"더 세게"도 말하는 만큼 따라갑니다.
 3. **Save and use**를 누릅니다.
 
@@ -47,7 +47,7 @@ claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wall
 ## 알아 두기
 
 - macOS와 Windows의 데스크톱 앱에서 되고, 따로 설치할 것은 없습니다. 사진 변환은 시스템에 이미 있는 것으로 합니다(macOS는 기본 JavaScript 엔진, Windows는 창 없이 띄운 Microsoft Edge). 사진 오려 내기와 그리기 프로그램은 macOS만 됩니다.
-- 사진을 색깔 줄로 다시 그려서 원본보다 덜 선명합니다.
+- 사진을 색깔 줄로 다시 그려서 원본보다 덜 선명합니다. 움직임 없는 사진 배경은 움직이는 배경보다 약 3배 선명하게 그립니다(앱은 그림 한 장일 때만 움직여 줍니다).
 - 사진 속 머리카락·꽃·물·빛이 움직입니다. **ripple**은 사진 전체에 물을 덮어 쉬지 않고 찰랑이게 하고, 그 밖의 움직임은 Claude가 그려서 얹습니다. **Motion quality**를 올리면 부드러워지고 CPU를 더 씁니다.
 - 퍼센트는 세션마다 따로 표시됩니다.
 - 모든 파일은 `~/.claude/wallpapers`에 있습니다. 사진은 **Analyze the photo**를 누르거나 그 스티커로 디자인할 때만 Claude에게 보내지고, 사용량에 포함됩니다.

@@ -297,9 +297,12 @@ function encode(colours: i32, layerBudget: i32, maxLayers: i32, budget: i32): vo
   // every path, written one after another into `paths`, with where each starts and how long it is
   len = 0
   const starts: i32[] = [], lens: i32[] = []
+  // a colour's path is cut into pieces of at most this many characters, each its own <path>, so a layer of the
+  // app's 131,072 can always hold one: on a sharp still one colour alone came to 148,393 (12-15)
+  const piece = max(20000, layerBudget - 4000)
   for (let k = 0; k < palN; k++) {
     if (k == ground || counts[k] == 0) continue
-    const start = len
+    let start = len
     str('<path stroke="'); hex(k); str('" d="')
     let first = true, px0 = 0, py = 0
     for (let y = 0; y < h; y++) {
@@ -307,6 +310,13 @@ function encode(colours: i32, layerBudget: i32, maxLayers: i32, budget: i32): vo
       let x = 0
       while (x < w) {
         if (<i32>idx[row + x] != k) { x++; continue }
+        if (!first && len - start > piece) {
+          str('"/>')
+          starts.push(start); lens.push(len - start)
+          start = len
+          str('<path stroke="'); hex(k); str('" d="')
+          first = true
+        }
         const s = x
         while (x < w && <i32>idx[row + x] == k) x++
         const absLen = 1 + digits(s) + 1 + digits(y)
@@ -379,12 +389,16 @@ function keep(): void {
 
 let bestW = 0, bestH = 0, bestColours = 0, bestLayers = 0
 
+// a still picture: up to 16 layers of 125,000 characters
+const STILL_LAYERS = 16
+const STILL_TOTAL = 2000000
+
 // budgets the host sets for the next `convert`, leaving room for stickers; 0 keeps the usual ones
 let overLayer = 0, overTotal = 0
 
 /**
  * Sets the budgets of the next `convert`, in characters: each layer's, and the whole picture's. 0 keeps
- * the usual budget (118,000 moving; 125,000 a layer and 250,000 in all still).
+ * the usual budget (118,000 moving; 125,000 a layer and 2,000,000 in all still).
  */
 export function budget(layer: i32, total: i32): void {
   overLayer = layer; overTotal = total
@@ -400,8 +414,10 @@ export function convert(aspect: f64, zoom: f64, panX: f64, panY: f64, dim: f64, 
   crop(aspect, zoom, panX, panY)
   const px = cPanX, py = cPanY
   const layerBudget = overLayer > 0 ? overLayer : moving ? 118000 : 125000
-  const budget = overTotal > 0 ? overTotal : moving ? 118000 : 250000
-  const maxLayers = moving ? 1 : 2
+  // a still picture may be many layers: the app draws at least 17 stacked (about 2,000,000 characters, 12-15),
+  // while a moving one must be one SVG
+  const budget = overTotal > 0 ? overTotal : moving ? 118000 : STILL_TOTAL
+  const maxLayers = moving ? 1 : STILL_LAYERS
   let haveBest = false
   outLen = 0
   const counts: i32[] = [40, 32, 24, 16]
@@ -438,6 +454,19 @@ export function resultWidth(): i32 { return bestW }
 export function resultHeight(): i32 { return bestH }
 export function resultColours(): i32 { return bestColours }
 export function resultLayers(): i32 { return bestLayers }
+
+/**
+ * Draws the framed part small, `w` wide, for the editor's preview and the list: a sharp still is some
+ * 2,000,000 characters, too many to shrink inside Claude Code (12-15).
+ *
+ * @returns The SVG's length in bytes at `output()`.
+ */
+export function small(aspect: f64, zoom: f64, panX: f64, panY: f64, dim: f64, w: i32): i32 {
+  framed(aspect, zoom, panX, panY, dim, w)
+  encode(24, 1000000000, 1, 1000000000)
+  keep()
+  return outLen
+}
 
 /**
  * Draws the whole photo small, for the map the frame is dragged over in the editor.

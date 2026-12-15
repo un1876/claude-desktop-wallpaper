@@ -618,6 +618,6 @@ export function roomFor(chars: number, moving: boolean): { layer: number; total:
     const total = Math.max(40000, 118000 - need)
     return { layer: total, total }
   }
-  if (250000 + need <= MAX_TOTAL) return undefined
+  if (2000000 + need <= MAX_TOTAL) return undefined
   return { layer: 125000, total: Math.max(80000, MAX_TOTAL - need - 400) }
 }

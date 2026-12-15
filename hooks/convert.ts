@@ -19,7 +19,8 @@ export type Pixels = { width: number; height: number; rgba: Uint8Array }
 export type Frame = { aspect: number; zoom: number; panX: number; panY: number; dim: number }
 
 /** A converted picture: the SVG text, its size in pixels, colour and layer counts, and its length in characters. */
-export type Converted = { svg: string; width: number; height: number; colours: number; layers: number; chars: number }
+// `preview`: the same frame small, made with the picture outside Claude Code (helpers/convert.js)
+export type Converted = { svg: string; width: number; height: number; colours: number; layers: number; chars: number; preview?: string }
 
 /**
  * Finds the part of the photo the frame shows.

@@ -20,9 +20,9 @@ claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wall
 
 ## 배경 만들기
 
-1. **+ New moving wallpaper**(움직이는 배경)나 **+ New photo wallpaper**(움직임 없이 약 3배 선명)를 눌러 사진을 고르고, **Zoom**을 올린 뒤 상자를 끌어 원하는 부분을 정합니다. 파란 띠는 세션 목록에 가려지는 부분입니다.
+1. **+ New moving wallpaper**(움직이는 배경)나 **+ New photo wallpaper**(움직임 없이 약 3배 선명)를 눌러 사진을 고르고, **Zoom**을 올린 뒤 상자를 끌어 원하는 부분을 정합니다. 파란 띠는 세션 목록에 가려지는 부분입니다. **Aspect ratio → This screen**을 고르면 지금 창 모양에 맞춰져 위아래가 잘리지 않습니다.
 2. 움직이게 하려면 **Motion**을 켜고 **Analyze the photo**를 누릅니다. 어떻게 움직일지 Claude에게 말하고 배경에 띄워 봅니다. 원하는 움직임이 목록에 없으면 Claude가 직접 그리고, "더 잔잔하게"·"더 세게"도 말하는 만큼 따라갑니다.
-3. **Save and use**를 누릅니다.
+3. **Save and use**를 누릅니다. 배경에 띄워 보니 별로라면 목록 맨 위 **↶ Undo saving**으로 원래대로 되돌립니다.
 
 ![배경 목록에서 새 움직이는 배경까지](docs/v2-demo.gif)
 
@@ -33,6 +33,8 @@ claude plugin install desktop-wallpaper --marketplace un1876/claude-desktop-wall
 ![컨텍스트 사용량을 보여 주는 배터리, 링, 캡슐](docs/v3-stickers.png)
 
 ### Claude와 직접 디자인하기
+
+움직이는 배경의 편집기에서 할 수 있습니다.
 
 왜 거베라냐고요? "cause I love Reze". (거베라는 AI 생성 그림입니다.)
 

@@ -8,7 +8,11 @@
 #   photo.ps1 copy <from> <to>
 #   photo.ps1 trash <file>...                   moves files to the Recycle Bin
 #   photo.ps1 edge <msedge.exe> <profile> <url> <out.html>   prints the page Edge renders with no window
+#   photo.ps1 window                            prints the Claude window's drawing area: <width> <height>
 $ErrorActionPreference = 'Stop'
+# no progress records: run with -NonInteractive they come out on stdout as CLIXML ahead of the answer (12-16, measured
+# by the Windows session: "Preparing modules for first use.")
+$ProgressPreference = 'SilentlyContinue'
 # file names with non-ASCII characters reach the plugin intact
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName System.Drawing
@@ -109,6 +113,22 @@ switch ($cmd) {
       -RedirectStandardOutput $a[4] -RedirectStandardError ($a[4] + '.err')
     if (Test-Path -LiteralPath $a[4]) { [Console]::Out.Write([System.IO.File]::ReadAllText($a[4], [System.Text.Encoding]::UTF8)) }
     if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+  }
+  'window' {
+    # the drawing area (client area) of the Claude app's largest window, for a wallpaper shaped to fit it
+    Add-Type -Namespace Wallpaper -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool GetClientRect(System.IntPtr hWnd, out RECT rect);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+    $best = $null
+    foreach ($p in @(Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [System.IntPtr]::Zero })) {
+      $r = New-Object Wallpaper.Win+RECT
+      if ([Wallpaper.Win]::GetClientRect($p.MainWindowHandle, [ref]$r)) {
+        $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+        if ($w -gt 0 -and $h -gt 0 -and (-not $best -or $w * $h -gt $best[0] * $best[1])) { $best = @($w, $h) }
+      }
+    }
+    if ($best) { [Console]::Out.Write("$($best[0]) $($best[1])") }
   }
   default { Write-Error "unknown command: $cmd"; exit 2 }
 }

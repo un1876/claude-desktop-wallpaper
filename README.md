@@ -20,9 +20,9 @@ Then open a new session in the Code tab and type `/wallpaper`. `/wallpaper-off` 
 
 ## Make a wallpaper
 
-1. **+ New moving wallpaper**, or **+ New photo wallpaper** for a still one about three times sharper, then choose a photo, raise **Zoom**, and drag the frame to the part you want. The blue strip is the part under the session list.
+1. **+ New moving wallpaper**, or **+ New photo wallpaper** for a still one about three times sharper, then choose a photo, raise **Zoom**, and drag the frame to the part you want. The blue strip is the part under the session list. **Aspect ratio → This screen** shapes it to your window, so nothing is cut off at the top or bottom.
 2. For motion, turn **Motion** on and press **Analyze the photo**. Tell Claude how it should move, and try it on the background. Ask for anything: when no built-in motion fits, Claude draws it. Say "calmer" or "stronger" as often as you like.
-3. **Save and use**.
+3. **Save and use**. Not what you hoped for on the background? **↶ Undo saving** at the top of the list puts back what was there.
 
 ![From the wallpaper list to a new moving wallpaper](docs/v2-demo.gif)
 
@@ -33,6 +33,8 @@ Small gauges on your wallpaper that fill as the conversation uses its context. I
 ![A battery, a ring and a capsule, each showing the context used](docs/v3-stickers.png)
 
 ### Design your own with Claude
+
+In the editor of a moving wallpaper.
 
 Why a gerbera? "cause I love Reze". (The gerbera is AI-generated.)
 

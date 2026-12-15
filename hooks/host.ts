@@ -147,6 +147,18 @@ export async function copyFile($: Api, from: string, to: string): Promise<void> 
  * The Claude app's window, in points (macOS): the frontmost one large enough to be the main window. The app
  * fills this whole window with the background, and reports no size of it to plugins.
  */
+/**
+ * The Claude window's drawing area, for fitting a wallpaper's shape to this screen: on macOS the window
+ * ({@link windowSize}), on Windows its client area (helpers/photo.ps1 window).
+ */
+export async function screenSize($: Api): Promise<{ w: number; h: number } | undefined> {
+  if (!windows) return windowSize($)
+  const run = await ps($, ['window'], 15000)
+  // the answer is the last line; PowerShell may print other records before it
+  const m = /(?:^|\n)(\d+) (\d+)\s*$/.exec(run.stdout.trim())
+  return run.exitCode === 0 && m ? { w: Number(m[1]), h: Number(m[2]) } : undefined
+}
+
 export async function windowSize($: Api): Promise<{ w: number; h: number } | undefined> {
   if (windows) return undefined
   const script = `ObjC.import("CoreGraphics")

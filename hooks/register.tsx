@@ -1,6 +1,6 @@
 import type { Register, ThemeSetArgs } from 'claude-code'
 import { convertPhoto, cropOf, overviewOf, type Converted, type Frame } from './convert'
-import { canCutOut, canMakeWallpapers, convertOutside, copyFile, cropToPng, cutOut, ensureFolder, homeDir, hostInit, keepReference, pickPhoto, pngFromBmp, preparePhoto, resizeCutOut, runIsolated, trash, windowSize } from './host'
+import { canCutOut, canMakeWallpapers, convertOutside, copyFile, cropToPng, cutOut, ensureFolder, homeDir, hostInit, keepReference, pickPhoto, pngFromBmp, preparePhoto, resizeCutOut, runIsolated, screenSize, trash, windowSize } from './host'
 import { bmpOfPhoto, charsOf, fromBase64, photoFromPixels, pixelsOf, readBmp, toBase64, type PhotoPaths } from './photo-sticker'
 import { currentOf, DESIGN_AGENT, designContext, DESIGN_SYSTEM, unknownPhoto } from './design-chat'
 import { FRAME_AT, readPictures, scriptOf, type Reference } from './drawing'
@@ -100,6 +100,8 @@ type Edit = {
   stickerRev?: number
   /** The app's window when the editor opened, in points; null when it can't be measured. */
   win?: { w: number; h: number } | null
+  /** The app window's drawing area, for the aspect choice that fits this screen; null when it can't be measured. */
+  screen?: { w: number; h: number } | null
   /** Characters the last conversion left for stickers. */
   stickerRoom?: number
   // characters the photo gives up so its motion fits in one moving picture (fitMotion)
@@ -549,9 +551,38 @@ function addSticker(e: Edit, art: string): void {
 // editor and the list, as wide as the one shrunk inside Claude Code before (thumbnail 160)
 const PREVIEW_CHARS = 160
 
-async function reconvert($: Api, e: Edit): Promise<void> {
+// One conversion of an editor's photo at a time, the last one with the frame as it is when it starts. A still takes
+// a second or two to convert, and a zoom started one that, when it ended, put the frame back where it was before a
+// drag made meanwhile (it kept the frame it began with), so the part shown could not be moved after zooming (12-16).
+// A change made while one runs converts once more after it; a frame changed during a run is left as it is.
+const converting = new WeakMap<Edit, Promise<void>>()
+const convertAgain = new WeakSet<Edit>()
+function reconvert($: Api, e: Edit): Promise<void> {
+  const running = converting.get(e)
+  if (running) {
+    convertAgain.add(e)
+    return running
+  }
+  const run = (async () => {
+    try {
+      let stale = false
+      do {
+        convertAgain.delete(e)
+        stale = await convertOnce($, e)
+      } while (stale || convertAgain.has(e))
+    } finally {
+      converting.delete(e)
+    }
+  })()
+  converting.set(e, run)
+  return run
+}
+
+// returns whether the frame changed while it ran (then its picture is already out of date)
+async function convertOnce($: Api, e: Edit): Promise<boolean> {
   const w = workDir()
   const f = e.frame
+  const moving = e.moving
   const chars = stickerChars(e)
   e.stickerRoom = chars
   const bmp = `${w}/edit.bmp`, room = roomFor(chars + (e.moving ? e.motionRoom ?? 0 : 0), e.moving)
@@ -560,7 +591,8 @@ async function reconvert($: Api, e: Edit): Promise<void> {
   const { result, info }: { result?: Converted; info: Awaited<ReturnType<typeof convertPhoto>>['info'] } = !out
     ? await convertPhoto($, bmp, f, e.moving, room)
     : out.info ? out : { info: { panX: f.panX, panY: f.panY, srcW: 0, srcH: 0, ms: 0, error: String(out.error) } }
-  e.frame = { ...f, panX: info.panX, panY: info.panY }
+  const stale = e.frame !== f || e.moving !== moving
+  if (!stale) e.frame = { ...f, panX: info.panX, panY: info.panY }
   if (info.srcW) { e.srcW = info.srcW; e.srcH = info.srcH }
   e.ms = info.ms
   if (result) {
@@ -576,6 +608,7 @@ async function reconvert($: Api, e: Edit): Promise<void> {
     e.result = undefined
     e.note = info.error ?? 'This photo is too detailed to convert. Zoom in or pick another.'
   }
+  return stale
 }
 
 // The app moves a background only when it is one SVG of at most MAX_CHARS characters, and the photo is converted
@@ -646,6 +679,53 @@ async function editEntry($: Api, home: string, id: string): Promise<string> {
 }
 
 // saves the editor's picture over the wallpaper being edited, or as a new one
+// The last "Save and use", so it can be taken back when the wallpaper looks worse on the background than it did in
+// the editor (asked 12-16): which wallpaper showed before, and the saved one's files as they were before it was
+// saved over (none for a new one, which stays in the list), copied to .work/undo. Kept in the store, small.
+type LastSave = { id: string; name: string; before?: string; overwrote: boolean; files: string[]; at: number }
+const undoFiles = (id: string) => [`${id}.json`, `${id}.svg`, `${id}.thumb.svg`, `${id}.photo.jpg`]
+
+async function keepForUndo($: Api, home: string, id: string, overwriting: boolean, name: string): Promise<void> {
+  const before = await $.store.get('current')
+  const files: string[] = []
+  if (overwriting) {
+    const dir = `${workDir()}/undo`
+    await ensureFolder($, dir)
+    for (const f of undoFiles(id)) {
+      if (!(await $.fs.exists(`${libDir(home)}/${f}`))) continue
+      await copyFile($, `${libDir(home)}/${f}`, `${dir}/${f}`)
+      files.push(f)
+    }
+  }
+  const last: LastSave = { id, name, before: typeof before === 'string' ? before : undefined, overwrote: overwriting, files, at: Date.now() }
+  await $.store.set('lastSave', last)
+}
+
+async function undoLastSave($: Api, home: string): Promise<string> {
+  const last = (await $.store.get('lastSave')) as LastSave | undefined
+  if (!last) return 'Nothing to undo.'
+  await $.store.delete('lastSave')
+  if (last.overwrote) {
+    for (const f of last.files) await copyFile($, `${workDir()}/undo/${f}`, `${libDir(home)}/${f}`)
+    // a file the save added (a list picture the old one did not have) goes to the Trash
+    const added = []
+    for (const f of undoFiles(last.id).filter(f => !last.files.includes(f))) {
+      if (await $.fs.exists(`${libDir(home)}/${f}`)) added.push({ path: `${libDir(home)}/${f}`, name: `wallpaper-undo-${f}` })
+    }
+    await trash($, added)
+    thumbs.delete(last.id)
+  }
+  if (last.before && (await listEntries($, home)).some(x => x.id === last.before)) return useEntry($, home, last.before)
+  // nothing showed before: the background goes off, as /wallpaper-off does
+  picture = undefined
+  await $.store.delete('svg')
+  await $.store.delete('current')
+  await publish($, undefined)
+  await $.theme.clear()
+  redraw($)
+  return 'Background turned off, as it was.'
+}
+
 async function saveEdit($: Api, home: string, asNew = false): Promise<string> {
   const e = edit
   if (!e?.result) return 'Nothing to save.'
@@ -656,6 +736,8 @@ async function saveEdit($: Api, home: string, asNew = false): Promise<string> {
   const entries = await listEntries($, home)
   const old = !asNew && e.entryId ? entries.find(x => x.id === e.entryId) : undefined
   const id = old?.id ?? String(Date.now())
+  // what showed before and the saved wallpaper as it was, for Undo (a repair saving over itself is not a save)
+  if (!repairing) await keepForUndo($, home, id, !!old, e.name?.trim() || old?.name || 'the new wallpaper')
   const settings: Settings = { frame: e.frame, gblur: e.gblur, gop: e.gop, moving: e.moving }
   // a still wallpaper drops its motion
   const effects = e.moving ? (e.effects ?? old?.effects ?? []) : []
@@ -914,6 +996,16 @@ function mapWithFrame(e: Edit): string | undefined {
 // how far the frame can move on the whole photo, in fractions of it, left/up (negative) and right/down: the
 // part that shows is cut from the whole picture's frame, which can move only as far as the photo is larger than
 // it (at zoom 1 it covers nearly all of the photo, so it moves only once zoomed in)
+// the shape of this screen's Claude window, first among the aspect ratios, so the picture fills it without its
+// top and bottom cut off (12-16: a 16:10 picture on a 1366×720 Windows window lost about 8% at each)
+function aspectChoices(e: Edit): [string, string][] {
+  const fixed: [string, string][] = [['1.6', '16:10 (MacBook)'], ['1.7778', '16:9'], ['1.5', '3:2'], ['2.3333', '21:9']]
+  const s = e.screen
+  if (!s || s.w <= 0 || s.h <= 0) return fixed
+  const here = String(Math.round((s.w / s.h) * 10000) / 10000)
+  return [[here, `This screen (${Math.round(s.w)}×${Math.round(s.h)})`], ...fixed.filter(([v]) => v !== here)]
+}
+
 function roomOf(e: Edit): { x0: number; x1: number; y0: number; y1: number } {
   const c = cropOf({ width: e.srcW, height: e.srcH, rgba: new Uint8Array(0) }, e.frame)
   return { x0: -c.sx / e.srcW, x1: (e.srcW - c.sx - c.sw) / e.srcW, y0: -c.sy / e.srcH, y1: (e.srcH - c.sy - c.sh) / e.srcH }
@@ -1066,6 +1158,7 @@ async function drawPane($: Api, e: any): Promise<any> {
     // the list of saved wallpapers is drawn only while no wallpaper is open in the editor, which replaces it
     const entries = home && !edit ? await listEntries($, home) : []
     const current = await $.store.get('current')
+    const lastSave = edit ? undefined : ((await $.store.get('lastSave')) as LastSave | undefined)
     const cards = []
     for (const entry of entries) {
       let thumb = thumbs.get(entry.id)
@@ -1127,6 +1220,12 @@ async function drawPane($: Api, e: any): Promise<any> {
     // the preview is the conversation with nothing else open, whatever is open now: the window is measured once,
     // when the editor opens, so it keeps still while this panel is resized
     if (e2 && e2.win === undefined) e2.win = (await windowSize($).catch(() => undefined)) ?? null
+    // the window's shape for "This screen": on Windows a PowerShell run (a second or so), so out of the drawing
+    if (e2 && e2.screen === undefined) {
+      const ed = e2
+      ed.screen = ed.win ?? null
+      if (!ed.win) later($, async () => { ed.screen = (await screenSize($).catch(() => undefined)) ?? null })
+    }
     const part = e2 ? sectionOf(e2) : { x: 0, y: 0, w: 1, h: 1 }
     const viewAspect = (pictureAspect * part.w) / part.h
     // the chat's column, about 770 points wide, in the middle
@@ -1190,7 +1289,7 @@ async function drawPane($: Api, e: any): Promise<any> {
           <Client key="s-gop" module="./slider.ts" props={{ name: 'gop', label: 'Shade behind the chat', min: 0, max: 0.9, value: e2.gop, unit: '%', scale: 100 }} width={sliderW} height={2} />
         </Box>
         <Box flexDirection="row" gap={1} flexWrap="wrap">
-          <Select key="aspect" label="Aspect ratio" value={String(e2.frame.aspect)} options={opt([['1.6', '16:10 (MacBook)'], ['1.7778', '16:9'], ['1.5', '3:2'], ['2.3333', '21:9']])} onSelect={(v: string) => press(() => { e2.frame = { ...e2.frame, aspect: Number(v) } })()} />
+          <Select key="aspect" label="Aspect ratio" value={String(e2.frame.aspect)} options={opt(aspectChoices(e2))} onSelect={(v: string) => press(() => { e2.frame = { ...e2.frame, aspect: Number(v) } })()} />
           <Button key="center" onPress={press(() => { e2.frame = { ...e2.frame, panX: 0, panY: 0 } })}>Center</Button>
           <Button key="motion" onPress={press(() => { e2.moving = !e2.moving })}>{e2.moving ? 'Motion: on' : 'Motion: off'}</Button>
         </Box>
@@ -1239,6 +1338,9 @@ async function drawPane($: Api, e: any): Promise<any> {
               <Box key={`samples-${picked.id}-${picked.art}-${picked.show ?? ''}`} width={Math.min(half, 64)}><Svg source={samplesOf(u => artOf(picked.art, u, designs, picked.show))!} alt="The selected sticker at 0, 25, 50, 75 and 100% used" /></Box>
             </Box>
           ) : null}
+          {/* a photo wallpaper (no motion) has no prompt box: the person asked for it gone (12-16) */}
+          {e2.moving ? (
+          <Box flexDirection="column" gap={1}>
           <Text bold>Design your own with Claude</Text>
           <Text dimColor>{picked?.art.startsWith('photo:') ? `Reference: ${labelOf(picked.art, designs)}` : 'No reference · select a photo sticker to use one'}</Text>
           {(e2.designChat ?? []).slice(-6).map((l, k) => <Text key={`dchat-${k}`} color={l.who === 'you' ? undefined : 'suggestion'}>{`${l.who === 'you' ? 'You' : 'Claude'}: ${l.text}`}</Text>)}
@@ -1257,6 +1359,8 @@ async function drawPane($: Api, e: any): Promise<any> {
           <Box width="100%" flexDirection="column" gap={1}>
             <Input key={`design-in-${(e2.designChat ?? []).length}`} label="Look" rows={4} placeholder="e.g. thin glass bar that fills left to right, red past 80%" value={e2.designInput ?? ''} submitLabel={e2.designThinking ? 'Designing…' : 'Send'} onInput={(v: string) => { e2.designInput = v }} onSubmit={(v: string) => { e2.designInput = v; later($, () => sendDesign($, e2)) }} />
           </Box>
+          </Box>
+          ) : null}
         </Box>
         {e2.moving ? (
           <Box flexDirection="column" gap={1}>
@@ -1312,7 +1416,7 @@ async function drawPane($: Api, e: any): Promise<any> {
         {/* room at the end: the engine scrolls the pane by its own count of rows, and the desktop draws text boxes
             and pictures taller than that count, so the last rows (Save, Cancel) could not be scrolled to (12-12);
             the text boxes grow with what is in them, so the room does too (inputSlack) */}
-        <Box key="end-room" height={10 + inputSlack(e2.name ?? '', 1, body) + inputSlack('', 4, body) +
+        <Box key="end-room" height={10 + inputSlack(e2.name ?? '', 1, body) + (e2.moving ? inputSlack('', 4, body) : 0) +
           (e2.moving && e2.analysis?.length ? inputSlack(readingOf(e2), Math.min(10, Math.max(4, e2.analysis.length + 1)), body) + inputSlack(e2.draft ?? '', 4, body) : 0)} />
       </Box>
     ) : null
@@ -1328,7 +1432,7 @@ async function drawPane($: Api, e: any): Promise<any> {
     return (
       <Box flexDirection="column" gap={1}>
         {problem ? <Text color="warning">{problem}</Text> : null}
-        {entries.length === 0 ? <Text>No saved wallpapers yet.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>{cards}</Box>}
+        {/* the two ways to start a wallpaper stay above the list, however long it grows (asked 12-16) */}
         <Box flexDirection="row" gap={2} flexWrap="wrap">
           {/* the first choice: motion, or the photo alone drawn as sharp as the app allows */}
           <Button key="new" onPress={() => later($, async () => {
@@ -1341,6 +1445,16 @@ async function drawPane($: Api, e: any): Promise<any> {
             try { line = await choosePhoto($, undefined, false) } catch (err) { line = `Failed: ${err instanceof Error ? err.message : String(err)}` }
             await $.store.set('chooseNote', { at: Date.now(), line, ms: edit?.ms })
           })}>+ New photo wallpaper (sharpest, no motion)</Button>
+        </Box>
+        {/* takes the last save back: the wallpaper that showed before, and the saved one as it was (12-16) */}
+        {lastSave ? (
+          <Box flexDirection="row" gap={2} flexWrap="wrap">
+            <Button key="undo-save" onPress={() => later($, async () => { if (home) await undoLastSave($, home) })}>{`↶ Undo saving ${lastSave.name}`}</Button>
+            <Text dimColor>{lastSave.overwrote ? 'Puts back its last version and what showed before' : 'Puts back what showed before; the new one stays in the list'}</Text>
+          </Box>
+        ) : null}
+        {entries.length === 0 ? <Text>No saved wallpapers yet.</Text> : <Box flexDirection="row" flexWrap="wrap" gap={2}>{cards}</Box>}
+        <Box flexDirection="row" gap={2} flexWrap="wrap">
           <Button key="close" role="dismiss" onPress={() => $.ui.close({ id: 'wallpapers' })}>Close</Button>
         </Box>
         {/* a little room at the end; the large room tried on 12-15 answered a copy of the plugin uploaded to the
